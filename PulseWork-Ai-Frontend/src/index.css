@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+/* ===== PulseWork AI colour palette =====
+   Change a colour here and the whole site updates. */
+@theme {
+  --color-ink: #322D27;       /* main background (your dark brown) */
+  --color-ink-deep: #1F1B17;  /* darker: inputs, navbar, sections */
+  --color-ink-soft: #3F3931;  /* lighter: cards */
+  --color-mist: #E2E1EB;      /* your light lavender-grey: text, buttons, accents */
+}
+
+body {
+  background: #322D27;
+  color: #E2E1EB;
+  font-family: "Inter", sans-serif;
+}

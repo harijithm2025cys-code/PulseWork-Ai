@@ -1,0 +1,17 @@
+export const notFound = (req, res) => res.status(404).json({ message: `Route not found: ${req.method} ${req.originalUrl}` });
+
+// One place that turns every error into a clean JSON answer
+export const errorHandler = (err, _req, res, _next) => {
+  let status = err.status || 500;
+  let message = err.message || "Something went wrong";
+
+  if (err.name === "CastError") { status = 400; message = "Invalid id"; }
+  else if (err.name === "ValidationError") { status = 400; message = Object.values(err.errors).map((e) => e.message).join(", "); }
+  else if (err.code === 11000) { status = 409; message = "That value is already in use"; }
+  else if (err.name === "MulterError") { status = 400; message = err.code === "LIMIT_FILE_SIZE" ? "File is too large (max 5 MB)" : err.message; }
+  else if (err.type === "entity.parse.failed") { status = 400; message = "Invalid JSON"; }
+  else if (err.message === "Not allowed by CORS") status = 403;
+
+  if (status === 500) { console.error(err); message = "Server error"; } // don't leak details
+  res.status(status).json({ message });
+};

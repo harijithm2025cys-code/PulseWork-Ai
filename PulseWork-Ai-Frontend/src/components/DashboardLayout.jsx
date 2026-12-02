@@ -1,0 +1,77 @@
+import { NavLink, useNavigate } from "react-router-dom";
+import { LayoutDashboard, PlusCircle, LogOut, Users } from "lucide-react";
+import Logo from "@/components/Logo";
+import { heading } from "@/theme";
+import { clearSession, getSession } from "@/data/api";
+
+const links = [
+  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { to: "/tasks", label: "New task", icon: PlusCircle },
+];
+
+// Highlight the page you are on
+const linkClass = ({ isActive }) =>
+  `flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${
+    isActive ? "bg-mist text-ink" : "text-mist/60 hover:bg-mist/10 hover:text-mist"
+  }`;
+
+// Sidebar + top bar shared by dashboard pages
+function DashboardLayout({ title, subtitle, children }) {
+  const navigate = useNavigate();
+  const session = getSession();
+  const userName = session?.user?.name || "User";
+  const visibleLinks = session?.user?.role === "admin"
+    ? [...links, { to: "/admin/users", label: "Users", icon: Users }]
+    : links;
+  const logOut = () => {
+    clearSession();
+    navigate("/login");
+  };
+
+  return (
+    <div className="flex min-h-screen bg-ink text-mist">
+
+      {/* SIDEBAR (desktop) */}
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-mist/10 bg-ink-deep p-6 lg:flex">
+        <Logo />
+        <nav className="mt-10 flex-1 space-y-2">
+          {visibleLinks.map(({ to, label, icon: Icon }) => (
+            <NavLink key={to} to={to} className={linkClass}><Icon size={18} /> {label}</NavLink>
+          ))}
+        </nav>
+        <button type="button" onClick={logOut} className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm text-mist/60 transition hover:bg-mist/10 hover:text-mist">
+          <LogOut size={18} /> Log out
+        </button>
+      </aside>
+
+      <div className="min-w-0 flex-1">
+        {/* TOP BAR */}
+        <header className="flex items-center justify-between gap-4 border-b border-mist/10 px-6 py-4">
+          <div className="lg:hidden"><Logo /></div>
+          <div className="hidden lg:block">
+            <h1 className={`text-xl font-bold ${heading}`}>{title}</h1>
+            {subtitle && <p className="text-sm text-mist/50">{subtitle}</p>}
+          </div>
+          <div className="flex items-center gap-3">
+            {/* phone navigation */}
+            <nav className="flex gap-1 lg:hidden">
+              {visibleLinks.map(({ to, label, icon: Icon }) => (
+                <NavLink key={to} to={to} aria-label={label} className={linkClass}><Icon size={18} /></NavLink>
+              ))}
+            </nav>
+            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-mist text-sm font-bold text-ink">{userName[0].toUpperCase()}</span>
+          </div>
+        </header>
+
+        <main className="p-6">
+          <div className="mb-6 lg:hidden">
+            <h1 className={`text-xl font-bold ${heading}`}>{title}</h1>
+            {subtitle && <p className="text-sm text-mist/50">{subtitle}</p>}
+          </div>
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}
+export default DashboardLayout;
