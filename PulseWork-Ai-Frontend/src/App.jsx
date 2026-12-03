@@ -9,7 +9,7 @@ import { getSession } from "./data/api";
 
 function ProtectedPage({ children, adminOnly = false }) {
   const session = getSession();
-  if (!session?.token) return <Navigate to="/login" replace />;
+  if (!session?.user) return <Navigate to="/login" replace />;
   if (adminOnly && session.user?.role !== "admin") return <Navigate to="/dashboard" replace />;
   return children;
 }

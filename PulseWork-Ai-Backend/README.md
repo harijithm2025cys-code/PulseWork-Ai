@@ -69,16 +69,17 @@ New uploads are stored in Cloudinary; legacy local uploads remain in `/uploads`.
 Task creation accepts an optional `image` field (PNG/JPG/WEBP, max 5 MB). Profile photos are uploaded to Cloudinary and returned as `user.avatarUrl`.
 
 ## 5. API
-Routes marked "login" need the header `Authorization: Bearer <token>`.
+Login and registration set an HTTP-only `token` cookie; protected routes require that cookie. State-changing requests also require the `x-csrf-token` header matching the `csrfToken` cookie.
 
 | Method and path | What it does | Login |
 |---|---|---|
-| POST `/api/auth/register` | create account, returns token | no |
-| POST `/api/auth/login` | sign in, returns token | no |
+| POST `/api/auth/register` | create account and sign in | no |
+| POST `/api/auth/login` | sign in | no |
+| POST `/api/auth/logout` | clear the session cookies | yes |
 | GET `/api/auth/me` | current user | yes |
 | PUT `/api/auth/profile-photo` | upload/replace profile photo (form field `image`, PNG/JPG/WEBP, max 5 MB) | yes |
 | GET, POST `/api/tasks` | list / create your tasks | yes |
-| PATCH, DELETE `/api/tasks/:id` | edit or tick done / delete | yes |
+| PATCH, DELETE `/api/tasks/:id` | edit or tick done / delete your tasks | yes |
 | GET `/api/employees` | list employees | yes |
 | POST `/api/employees` | add an employee | admin |
 | PATCH, DELETE `/api/employees/:id` | edit / delete | admin |
@@ -87,6 +88,20 @@ Routes marked "login" need the header `Authorization: Bearer <token>`.
 | GET, POST `/api/uploads` | list / upload (form field `file`) | yes |
 | GET `/api/uploads/:id/download` | download | yes |
 | DELETE `/api/uploads/:id` | delete | yes |
+
+### Permission matrix
+
+| Route permission | Admin | User |
+|---|---|---|
+| `GET /api/tasks`, `POST /api/tasks`, `PATCH /api/tasks/:id` | Allow | Allow |
+| `DELETE /api/tasks/:id` | Allow | Allow |
+| `GET /api/employees` | Allow | Allow |
+| `POST /api/employees`, `PATCH /api/employees/:id`, `DELETE /api/employees/:id` | Allow | Deny (403) |
+| `/api/admin/users` and `/api/admin/users/:id/role` | Allow | Deny (403) |
+| `/api/uploads` and `/api/uploads/:id/*` | Allow | Allow |
+| AI feature (`ai:use`) | Allow | Allow |
+
+Unauthenticated requests, invalid sessions, and unknown roles receive **401**. An authenticated user who lacks a route permission receives **403**. Tasks are scoped to their creator; trying to update or delete another user's task returns **404**.
 
 Example (register):
 ```bash

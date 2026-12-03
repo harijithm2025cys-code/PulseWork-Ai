@@ -2,15 +2,15 @@ import { Router } from "express";
 import { listEmployees, createEmployee, updateEmployee, deleteEmployee } from "../controllers/employeeController.js";
 import validate from "../middleware/validate.js";
 import requireAuth from "../middleware/authMiddleware.js";
-import requireAdmin from "../middleware/requireAdmin.js";
+import { authorize } from "../middleware/authorize.js";
+import csrfProtect from "../middleware/csrfProtect.js";
 import { employeeSchema, employeeUpdateSchema } from "../validators/schemas.js";
 
 const router = Router();
-router.use(requireAuth);
 
-router.get("/", listEmployees);
-router.post("/", requireAdmin, validate(employeeSchema), createEmployee);
-router.patch("/:id", requireAdmin, validate(employeeUpdateSchema), updateEmployee);
-router.delete("/:id", requireAdmin, deleteEmployee);
+router.get("/", requireAuth, authorize("employee:read"), listEmployees);
+router.post("/", requireAuth, authorize("employee:write"), csrfProtect, validate(employeeSchema), createEmployee);
+router.patch("/:id", requireAuth, authorize("employee:write"), csrfProtect, validate(employeeUpdateSchema), updateEmployee);
+router.delete("/:id", requireAuth, authorize("employee:write"), csrfProtect, deleteEmployee);
 
 export default router;

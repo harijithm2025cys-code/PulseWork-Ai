@@ -1,7 +1,9 @@
+import { logSecurityEvent } from "../services/securityLog.js";
+
 export const notFound = (req, res) => res.status(404).json({ message: `Route not found: ${req.method} ${req.originalUrl}` });
 
 // One place that turns every error into a clean JSON answer
-export const errorHandler = (err, _req, res, _next) => {
+export const errorHandler = (err, req, res, _next) => {
   let status = err.status || 500;
   let message = err.message || "Something went wrong";
 
@@ -12,6 +14,7 @@ export const errorHandler = (err, _req, res, _next) => {
   else if (err.type === "entity.parse.failed") { status = 400; message = "Invalid JSON"; }
   else if (err.message === "Not allowed by CORS") status = 403;
 
+  if (status === 403) logSecurityEvent("forbidden", req);
   if (status === 500) { console.error(err); message = "Server error"; } // don't leak details
   res.status(status).json({ message });
 };

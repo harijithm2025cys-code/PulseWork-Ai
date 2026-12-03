@@ -7,7 +7,13 @@ export function getSession() {
 
   try {
     const session = JSON.parse(saved);
-    return session?.token ? session : null;
+    if (!session?.user) return null;
+    if (session.token) {
+      const cleanSession = { user: session.user };
+      localStorage.setItem(SESSION_KEY, JSON.stringify(cleanSession));
+      return cleanSession;
+    }
+    return session;
   } catch {
     localStorage.removeItem(SESSION_KEY);
     return null;
@@ -15,7 +21,7 @@ export function getSession() {
 }
 
 export function saveSession(session) {
-  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ user: session.user }));
 }
 
 export function clearSession() {
@@ -28,12 +34,15 @@ export async function apiRequest(path, { auth = true, ...options } = {}) {
     headers.set("Content-Type", "application/json");
   }
 
-  const token = auth ? getSession()?.token : null;
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const method = (options.method || "GET").toUpperCase();
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    const csrfCookie = document.cookie.split("; ").find((cookie) => cookie.startsWith("csrfToken="));
+    if (csrfCookie) headers.set("x-csrf-token", csrfCookie.slice("csrfToken=".length));
+  }
 
   let response;
   try {
-    response = await fetch(`${API_URL}${path}`, { ...options, headers });
+    response = await fetch(`${API_URL}${path}`, { ...options, headers, credentials: "include" });
   } catch {
     throw new Error("Cannot reach the PulseWork API. Check that the backend is running.");
   }

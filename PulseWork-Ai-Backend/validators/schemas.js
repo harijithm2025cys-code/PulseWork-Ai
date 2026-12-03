@@ -11,12 +11,15 @@ export const registerSchema = z.object({
     .min(8, { error: "Use at least 8 characters" })
     .regex(/[A-Z]/, { error: "Add at least one capital letter" })
     .regex(/[0-9]/, { error: "Add at least one number" })
-    .max(72, { error: "Password is too long" }), // bcrypt only reads 72 characters
+    .refine((password) => Buffer.byteLength(password, "utf8") <= 72, { error: "Password must be 72 bytes or fewer" }),
 });
 
 export const loginSchema = z.object({
   email,
-  password: z.string({ error: "Enter your password" }).min(6, { error: "Password must be at least 6 characters" }).max(72),
+  password: z
+    .string({ error: "Enter your password" })
+    .min(6, { error: "Password must be at least 6 characters" })
+    .refine((password) => Buffer.byteLength(password, "utf8") <= 72, { error: "Password must be 72 bytes or fewer" }),
 });
 
 const validDate = z
