@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import User from "../model/User.js";
+import { deleteCloudinaryAsset, uploadToCloudinary } from "../services/cloudinaryStorage.js";
 
 const sign = (user) =>
   jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET, {
@@ -33,5 +34,32 @@ export async function login(req, res) {
 export async function me(req, res) {
   const user = await User.findById(req.user.id);
   if (!user) return res.status(401).json({ message: "Account not found" });
+  res.json({ user });
+}
+
+// PUT /api/auth/profile-photo  (form-data, field name "image")
+export async function updateProfilePhoto(req, res) {
+  if (!req.file) return res.status(400).json({ message: "Choose an image to upload" });
+  const user = await User.findById(req.user.id);
+  if (!user) return res.status(401).json({ message: "Account not found" });
+
+  const uploaded = await uploadToCloudinary(req.file.buffer, { folder: "pulsework/profiles", resourceType: "image" });
+  const previous = { publicId: user.avatarPublicId, resourceType: user.avatarResourceType || "image" };
+  user.avatarUrl = uploaded.secure_url;
+  user.avatarPublicId = uploaded.public_id;
+  user.avatarResourceType = uploaded.resource_type;
+
+  try {
+    await user.save();
+  } catch (error) {
+    await deleteCloudinaryAsset(uploaded.public_id, uploaded.resource_type)
+      .catch((cleanupError) => console.error("Could not remove unreferenced profile photo:", cleanupError.message));
+    throw error;
+  }
+
+  if (previous.publicId) {
+    await deleteCloudinaryAsset(previous.publicId, previous.resourceType)
+      .catch((cleanupError) => console.error("Could not remove replaced profile photo:", cleanupError.message));
+  }
   res.json({ user });
 }

@@ -1,0 +1,26 @@
+import cloudinary, { configureCloudinary } from "../config/cloudinaryConfig.js";
+
+function ensureConfigured() {
+  if (!configureCloudinary()) {
+    throw Object.assign(new Error("Cloudinary is not configured"), { status: 503 });
+  }
+}
+
+export function uploadToCloudinary(buffer, { folder, resourceType = "image" }) {
+  ensureConfigured();
+  return new Promise((resolve, reject) => {
+    cloudinary.uploader.upload_stream(
+      { folder, resource_type: resourceType },
+      (error, result) => {
+        if (error) return reject(error);
+        if (!result) return reject(new Error("Cloudinary returned no upload result"));
+        resolve(result);
+      }
+    ).end(buffer);
+  });
+}
+
+export function deleteCloudinaryAsset(publicId, resourceType = "image") {
+  ensureConfigured();
+  return cloudinary.uploader.destroy(publicId, { resource_type: resourceType });
+}

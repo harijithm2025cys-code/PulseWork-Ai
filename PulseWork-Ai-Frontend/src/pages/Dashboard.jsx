@@ -96,6 +96,12 @@ function Dashboard() {
                     <p className="truncate text-sm text-mist/50">{t.description}</p>
                   </div>
 
+                  {t.imageUrl && (
+                    <a href={t.imageUrl} target="_blank" rel="noreferrer" aria-label={`Open image for ${t.title}`} className="shrink-0">
+                      <img src={t.imageUrl} alt={`${t.title} attachment`} className="h-12 w-12 rounded-lg object-cover" />
+                    </a>
+                  )}
+
                   <span className="hidden items-center gap-2 text-sm text-mist/70 sm:flex">
                     <span className="flex h-7 w-7 items-center justify-center rounded-full bg-mist/15 text-xs font-bold">{t.assignedTo[0]}</span>
                     {t.assignedTo}

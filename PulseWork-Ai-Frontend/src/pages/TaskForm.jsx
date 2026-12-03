@@ -1,12 +1,13 @@
 import { Link, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { useForm } from "react-hook-form";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ClipboardList, CalendarDays } from "lucide-react";
 import Logo from "@/components/Logo";
-import { apiRequest, getSession } from "@/data/api";
+import ProfilePhoto from "@/components/ProfilePhoto";
+import { apiRequest } from "@/data/api";
 import FormField from "@/components/FormField";
 import IconInput from "@/components/IconInput";
 import { btn, card, fieldClass, heading } from "@/theme";
@@ -35,16 +36,26 @@ function TaskForm() {
   const navigate = useNavigate();
   const [apiError, setApiError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [selectedImage, setSelectedImage] = useState(null);
+  const [imageError, setImageError] = useState("");
+  const [imagePreview, setImagePreview] = useState("");
   const { register, handleSubmit, formState: { errors } } = useForm({
     resolver: zodResolver(schema),
     defaultValues: { assignedTo: "", priority: "Medium" },
   });
 
+  useEffect(() => () => {
+    if (imagePreview) URL.revokeObjectURL(imagePreview);
+  }, [imagePreview]);
+
   const onSubmit = async (data) => {
     setApiError("");
     setSaving(true);
     try {
-      await apiRequest("/tasks", { method: "POST", body: JSON.stringify(data) });
+      const body = new FormData();
+      Object.entries(data).forEach(([key, value]) => body.append(key, value));
+      if (selectedImage) body.append("image", selectedImage);
+      await apiRequest("/tasks", { method: "POST", body });
       navigate("/dashboard");
     } catch (error) {
       setApiError(error.message);
@@ -52,14 +63,12 @@ function TaskForm() {
       setSaving(false);
     }
   };
-  const userName = getSession()?.user?.name || "Your teammate";
-
   return (
     <div className="min-h-screen bg-ink text-mist">
       {/* Top bar */}
       <header className="flex items-center justify-between border-b border-mist/10 px-6 py-4">
         <Logo />
-        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-mist text-sm font-bold text-ink">{userName[0].toUpperCase()}</span>
+        <ProfilePhoto />
       </header>
 
       <main className="relative mx-auto max-w-2xl px-6 py-10">
@@ -84,6 +93,39 @@ function TaskForm() {
               <textarea id="description" rows={3} placeholder="What needs to be done?"
                 className={fieldClass} {...register("description")} />
             </FormField>
+
+            <div className="py-2">
+              <label htmlFor="task-image" className="mb-2 block text-sm font-medium text-mist/80">Task image (optional)</label>
+              <input
+                id="task-image"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(event) => {
+                  const image = event.target.files?.[0] || null;
+                  setImageError("");
+                  if (imagePreview) URL.revokeObjectURL(imagePreview);
+                  if (image && !["image/png", "image/jpeg", "image/webp"].includes(image.type)) {
+                    setImageError("Choose a PNG, JPG or WEBP image.");
+                    setSelectedImage(null);
+                    setImagePreview("");
+                    event.target.value = "";
+                    return;
+                  }
+                  if (image && image.size > 5 * 1024 * 1024) {
+                    setImageError("Task images must be 5 MB or smaller.");
+                    setSelectedImage(null);
+                    setImagePreview("");
+                    event.target.value = "";
+                    return;
+                  }
+                  setSelectedImage(image);
+                  setImagePreview(image ? URL.createObjectURL(image) : "");
+                }}
+                className="block w-full text-sm text-mist/70 file:mr-3 file:rounded-lg file:border-0 file:bg-mist/10 file:px-3 file:py-2 file:text-mist"
+              />
+              {imageError && <p role="alert" className="mt-2 text-sm text-red-300">{imageError}</p>}
+              {imagePreview && <img src={imagePreview} alt="Selected task attachment preview" className="mt-3 max-h-48 rounded-xl object-contain" />}
+            </div>
 
             <FormField label="Assigned employee" htmlFor="assignedTo" error={errors.assignedTo?.message}>
               <IconInput id="assignedTo" placeholder="Enter a teammate's name"

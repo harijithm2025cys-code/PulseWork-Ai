@@ -1,6 +1,7 @@
 import { NavLink, useNavigate } from "react-router-dom";
 import { LayoutDashboard, PlusCircle, LogOut, Users } from "lucide-react";
 import Logo from "@/components/Logo";
+import ProfilePhoto from "@/components/ProfilePhoto";
 import { heading } from "@/theme";
 import { clearSession, getSession } from "@/data/api";
 
@@ -19,7 +20,6 @@ const linkClass = ({ isActive }) =>
 function DashboardLayout({ title, subtitle, children }) {
   const navigate = useNavigate();
   const session = getSession();
-  const userName = session?.user?.name || "User";
   const visibleLinks = session?.user?.role === "admin"
     ? [...links, { to: "/admin/users", label: "Users", icon: Users }]
     : links;
@@ -59,7 +59,7 @@ function DashboardLayout({ title, subtitle, children }) {
                 <NavLink key={to} to={to} aria-label={label} className={linkClass}><Icon size={18} /></NavLink>
               ))}
             </nav>
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-mist text-sm font-bold text-ink">{userName[0].toUpperCase()}</span>
+            <ProfilePhoto />
           </div>
         </header>
 

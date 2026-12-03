@@ -1,20 +1,13 @@
 import fs from "fs/promises";
 import path from "path";
-import cloudinary, { configureCloudinary } from "../config/cloudinaryConfig.js";
 import File from "../model/File.js";
 import { uploadDir } from "../middleware/uploadMiddleware.js";
+import { deleteCloudinaryAsset, uploadToCloudinary } from "../services/cloudinaryStorage.js";
 
 // POST /api/uploads   (form-data, field name "file")
 export async function uploadFile(req, res) {
   if (!req.file) return res.status(400).json({ message: "Choose a file to upload" });
-  if (!configureCloudinary()) return res.status(503).json({ message: "Cloudinary is not configured" });
-
-  const uploaded = await new Promise((resolve, reject) => {
-    cloudinary.uploader.upload_stream(
-      { folder: "pulsework", resource_type: "auto" },
-      (error, result) => error ? reject(error) : resolve(result)
-    ).end(req.file.buffer);
-  });
+  const uploaded = await uploadToCloudinary(req.file.buffer, { folder: "pulsework", resourceType: "auto" });
 
   try {
     const file = await File.create({
@@ -29,7 +22,7 @@ export async function uploadFile(req, res) {
     });
     res.status(201).json({ file });
   } catch (error) {
-    await cloudinary.uploader.destroy(uploaded.public_id, { resource_type: uploaded.resource_type })
+    await deleteCloudinaryAsset(uploaded.public_id, uploaded.resource_type)
       .catch((cleanupError) => console.error("Could not remove unreferenced Cloudinary upload:", cleanupError.message));
     throw error;
   }
@@ -53,8 +46,7 @@ export async function deleteFile(req, res) {
   const file = await File.findOne({ _id: req.params.id, uploadedBy: req.user.id });
   if (!file) return res.status(404).json({ message: "File not found" });
   if (file.publicId) {
-    if (!configureCloudinary()) return res.status(503).json({ message: "Cloudinary is not configured" });
-    await cloudinary.uploader.destroy(file.publicId, { resource_type: file.resourceType || "image" });
+    await deleteCloudinaryAsset(file.publicId, file.resourceType || "image");
   } else {
     await fs.unlink(path.join(uploadDir, file.filename)).catch((error) => {
       if (error.code !== "ENOENT") throw error;

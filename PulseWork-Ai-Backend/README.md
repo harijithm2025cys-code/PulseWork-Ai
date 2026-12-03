@@ -66,6 +66,7 @@ mongosh pulsework --eval "db.dropDatabase()"
 Or open MongoDB Compass and connect to `mongodb://127.0.0.1:27017`.
 
 New uploads are stored in Cloudinary; legacy local uploads remain in `/uploads`.
+Task creation accepts an optional `image` field (PNG/JPG/WEBP, max 5 MB). Profile photos are uploaded to Cloudinary and returned as `user.avatarUrl`.
 
 ## 5. API
 Routes marked "login" need the header `Authorization: Bearer <token>`.
@@ -75,6 +76,7 @@ Routes marked "login" need the header `Authorization: Bearer <token>`.
 | POST `/api/auth/register` | create account, returns token | no |
 | POST `/api/auth/login` | sign in, returns token | no |
 | GET `/api/auth/me` | current user | yes |
+| PUT `/api/auth/profile-photo` | upload/replace profile photo (form field `image`, PNG/JPG/WEBP, max 5 MB) | yes |
 | GET, POST `/api/tasks` | list / create your tasks | yes |
 | PATCH, DELETE `/api/tasks/:id` | edit or tick done / delete | yes |
 | GET `/api/employees` | list employees | yes |
@@ -100,6 +102,7 @@ controllers/  the logic of each route
 middleware/   authentication, role authorization, validation, upload, errors
 model/        database shapes: User, employee, Task, File
 routes/       URL -> controller
+services/     shared Cloudinary storage helpers
 validators/   Zod rules (same as the React forms)
 scripts/      database checks/reset and role management
 test/         tests

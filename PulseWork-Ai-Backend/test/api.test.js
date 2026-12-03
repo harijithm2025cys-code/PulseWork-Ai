@@ -101,6 +101,34 @@ test("create task rejects bad data (400) when logged in", async () => {
   assert.ok(body.errors.title && body.errors.description && body.errors.dueDate);
 });
 
+test("task image upload rejects a disallowed file type (400)", async () => {
+  const form = new FormData();
+  form.append("title", "Test task");
+  form.append("description", "A test description long enough");
+  form.append("assignedTo", "Teammate");
+  form.append("priority", "Medium");
+  form.append("dueDate", "2030-01-01");
+  form.append("image", new Blob(["not an image"], { type: "application/x-sh" }), "bad.sh");
+  const res = await call("/api/tasks", { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+  assert.equal(res.status, 400);
+});
+
+test("profile photo upload requires authentication", async () => {
+  const res = await call("/api/auth/profile-photo", { method: "PUT", body: new FormData() });
+  assert.equal(res.status, 401);
+});
+
+test("profile photo upload rejects a disallowed file type (400)", async () => {
+  const form = new FormData();
+  form.append("image", new Blob(["not an image"], { type: "application/x-sh" }), "bad.sh");
+  const res = await call("/api/auth/profile-photo", {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  assert.equal(res.status, 400);
+});
+
 test("broken JSON gives 400, not a crash", async () => {
   const res = await call("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{bad" });
   assert.equal(res.status, 400);
