@@ -8,50 +8,50 @@ export const todayStr = () => toStr(new Date());
 export const formatDate = (s) =>
   new Date(s + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
-export function useTasks() {
-  const [tasks, setTasks] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+export function useTasks(scope = "mine") {
+  const [result, setResult] = useState({ scope: null, tasks: [], error: "" });
+  const loading = result.scope !== scope;
+  const tasks = result.scope === scope ? result.tasks : [];
+  const error = result.scope === scope ? result.error : "";
 
   useEffect(() => {
     let active = true;
-    apiRequest("/tasks")
+    apiRequest(`/tasks?scope=${encodeURIComponent(scope)}`)
       .then(({ tasks: savedTasks }) => {
-        if (active) setTasks(savedTasks);
+        if (active) setResult({ scope, tasks: savedTasks, error: "" });
       })
       .catch((requestError) => {
-        if (active) setError(requestError.message);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+        if (active) setResult({ scope, tasks: [], error: requestError.message });
       });
     return () => { active = false; };
-  }, []);
+  }, [scope]);
 
-  const toggleTask = async (id) => {
-    const task = tasks.find((item) => item.id === id);
-    if (!task) return;
-    setError("");
+  const updateTaskStatus = async (id, status) => {
     try {
       const { task: updatedTask } = await apiRequest(`/tasks/${id}`, {
         method: "PATCH",
-        body: JSON.stringify({ done: !task.done }),
+        body: JSON.stringify({ status }),
       });
-      setTasks((current) => current.map((item) => item.id === id ? updatedTask : item));
+      setResult((current) => current.scope !== scope ? current : {
+        ...current,
+        tasks: current.tasks.map((item) => item.id === id ? updatedTask : item),
+      });
     } catch (requestError) {
-      setError(requestError.message);
+      setResult((current) => current.scope !== scope ? current : { ...current, error: requestError.message });
     }
   };
 
   const deleteTask = async (id) => {
-    setError("");
     try {
       await apiRequest(`/tasks/${id}`, { method: "DELETE" });
-      setTasks((current) => current.filter((item) => item.id !== id));
+      setResult((current) => current.scope !== scope ? current : {
+        ...current,
+        tasks: current.tasks.filter((item) => item.id !== id),
+      });
     } catch (requestError) {
-      setError(requestError.message);
+      setResult((current) => current.scope !== scope ? current : { ...current, error: requestError.message });
     }
   };
 
-  return { tasks, loading, error, toggleTask, deleteTask };
+  return { tasks, loading, error, updateTaskStatus, deleteTask };
 }

@@ -1,8 +1,9 @@
 import fs from "fs/promises";
 import path from "path";
+import { Readable } from "node:stream";
 import File from "../model/File.js";
 import { uploadDir } from "../middleware/uploadMiddleware.js";
-import { deleteCloudinaryAsset, uploadToCloudinary } from "../services/cloudinaryStorage.js";
+import { deleteCloudinaryAsset, fetchCloudinaryAsset, uploadToCloudinary } from "../services/cloudinaryStorage.js";
 
 // POST /api/uploads   (form-data, field name "file")
 export async function uploadFile(req, res) {
@@ -35,10 +36,27 @@ export async function listFiles(req, res) {
 
 // GET /api/uploads/:id/download
 export async function downloadFile(req, res) {
+  if (!/^[a-f\d]{24}$/i.test(req.params.id)) return res.status(404).json({ message: "File not found" });
   const file = await File.findOne({ _id: req.params.id, uploadedBy: req.user.id });
   if (!file) return res.status(404).json({ message: "File not found" });
-  if (file.url) return res.redirect(file.url);
-  res.download(path.join(uploadDir, file.filename), file.originalName);
+  if (file.url) {
+    const upstream = await fetchCloudinaryAsset(file.url);
+    if (!upstream.ok || !upstream.body) {
+      return res.status(502).json({ message: "The stored file is temporarily unavailable" });
+    }
+    res.setHeader("Content-Type", file.mimetype);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.attachment(file.originalName);
+    return Readable.fromWeb(upstream.body).pipe(res);
+  }
+
+  const resolvedUploadDir = path.resolve(uploadDir);
+  const filename = path.resolve(resolvedUploadDir, path.basename(file.filename));
+  if (!filename.startsWith(`${resolvedUploadDir}${path.sep}`)) {
+    return res.status(404).json({ message: "File not found" });
+  }
+  res.download(filename, file.originalName);
 }
 
 // DELETE /api/uploads/:id

@@ -1,126 +1,168 @@
-# PulseWork AI – Backend
+# PulseWork AI
 
-Node.js + Express + MongoDB (Mongoose). Works with the PulseWork React frontend.
+PulseWork AI is a project and workforce task manager with secure cookie authentication, employee assignment, team-scoped task visibility, file storage, in-app notifications, and optional Gemini-assisted planning.
 
-## 1. Setup
+## Technology
+
+- Node.js 22, Express 5 (ES modules)
+- MongoDB with Mongoose
+- Zod 4 validation, bcryptjs password hashing, HS256 JWT cookies
+- React, Vite, Tailwind CSS frontend
+- Cloudinary uploads and optional Gemini AI
+
+## Features
+
+- Cookie-based login/register/logout, CSRF protection, role checks, and immediate account disable/role-change enforcement.
+- Roles remain `user` and `admin`; new registrations are `user`.
+- Employee records can link to one existing User account. Only active employees linked to active accounts can receive tasks.
+- Tasks reference Employee, User, and Team documents. Team membership is created from the manager and assigned employee; task IDs cannot grant access outside the caller's team and task ownership.
+- Task states are `Pending`, `In Progress`, and `Completed`. Existing `done` clients remain supported during transition.
+- File uploads accept PNG/JPG/WEBP/PDF only, validate file signatures, and are limited to 5 MB. File and task-image downloads go through authenticated, ownership-scoped endpoints.
+- In-app notifications cover assignment, completion, deadlines within 24 hours, and overdue tasks. Deadline notifications are synchronized when the signed-in user opens notifications.
+- AI task-description drafting and structured project/syllabus planning are optional. AI plans are validated and returned as drafts; users must select and save tasks through the regular task API.
+
+## Install and configure
+
+From this directory:
+
 ```bash
 npm install
 cp .env.example .env
 ```
-Open `.env` and set:
 
-| Key | Meaning |
+Set values in `.env`:
+
+| Variable | Purpose |
 |---|---|
-| `MONGODB_URI` | MongoDB connection string (Atlas or local); legacy `MONGO_URI` is also supported |
-| `JWT_SECRET` | long random text (32+ characters). Generate: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
-| `CORS_ORIGINS` | comma-separated frontend origins, default `http://localhost:5173`; legacy `CLIENT_URL` is also supported |
+| `MONGODB_URI` | Application database (local MongoDB or Atlas) |
+| `MONGODB_TEST_URI` | Optional isolated test DB; database name must end in `_test` |
+| `JWT_SECRET` | Random secret of at least 32 characters |
+| `BCRYPT_COST` | bcrypt work factor; defaults to 12 and is clamped to at least 10 |
+| `COOKIE_SAMESITE` | `strict`, `lax`, or `none`; defaults to `strict` |
+| `CORS_ORIGINS` | Comma-separated allowed frontend origins |
 | `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name |
 | `CLOUDINARY_API_KEY` | Cloudinary API key |
 | `CLOUDINARY_API_SECRET` | Cloudinary API secret |
+| `AI_PROVIDER` | Currently `gemini` |
+| `GEMINI_API_KEY` | Gemini key, used only by the backend |
+| `GEMINI_MODEL` | Gemini model; defaults to `gemini-2.5-flash` |
 
-## 2. Run
+Never put credentials in the frontend or commit `.env`. Gemini was tested with mocked provider responses in the automated tests; no live Gemini request or key-validity check is claimed.
+
+## Start the apps
+
+Backend, from `PulseWork-Ai-Backend`:
+
 ```bash
-npm run dev       # development, restarts on save  -> http://localhost:5000
-npm start         # normal start
-npm test          # tests (database test needs MongoDB running)
+npm run dev
+# http://localhost:5000/api/health
 ```
-Check: open http://localhost:5000/api/health
-Check MongoDB and Cloudinary connectivity: open http://localhost:5000/api/health/dependencies (returns HTTP 503 with each dependency's status if either is unavailable).
 
-## 3. What it changes in your local MongoDB
-- Uses **one database only**: the one named in `MONGODB_URI` (or `MONGO_URI`).
-- Creates 4 collections on first save: `users`, `employees`, `tasks`, `files`.
-- Adds unique indexes on the email fields and on `files.filename`.
-- Never deletes anything by itself. `npm test` writes nothing.
-- Keep this database name different from your other projects (for example the college employee project), because the `employees` collection and its unique email index could clash.
-- New accounts have the `user` role. Public registration cannot grant `admin`.
+Frontend, from `PulseWork-Ai-Frontend`:
 
-Promote an existing account to admin, then have that person sign out and back in:
 ```bash
-npm run user:set-role -- admin@example.com admin
+npm install
+npm run dev
 ```
-Only an admin can manage user roles through the API. The final admin cannot be demoted.
 
-## 4. Database commands
-Start MongoDB in WSL:
-```bash
-sudo service mongod status
-sudo service mongod start
-```
-Look at the data (no `mongosh` needed):
-```bash
-npm run db:check
-```
-Delete all PulseWork data and start fresh (asks for `--yes`, only touches this one database):
-```bash
-npm run db:reset              # shows what it would do
-npm run db:reset -- --yes     # really deletes
-```
-If you prefer `mongosh`:
-```bash
-mongosh --eval "show dbs"
-mongosh pulsework --eval "db.getCollectionNames()"
-mongosh pulsework --eval "db.tasks.find().pretty()"
-mongosh pulsework --eval "db.dropDatabase()"
-```
-Or open MongoDB Compass and connect to `mongodb://127.0.0.1:27017`.
+Set `VITE_API_URL` only when the backend is not at `http://<frontend-host>:5000/api`.
 
-New uploads are stored in Cloudinary; legacy local uploads remain in `/uploads`.
-Task creation accepts an optional `image` field (PNG/JPG/WEBP, max 5 MB). Profile photos are uploaded to Cloudinary and returned as `user.avatarUrl`.
+## Data model
 
-## 5. API
-Login and registration set an HTTP-only `token` cookie; protected routes require that cookie. State-changing requests also require the `x-csrf-token` header matching the `csrfToken` cookie.
+MongoDB collections used by the application:
 
-| Method and path | What it does | Login |
-|---|---|---|
-| POST `/api/auth/register` | create account and sign in | no |
-| POST `/api/auth/login` | sign in | no |
-| POST `/api/auth/logout` | clear the session cookies | yes |
-| GET `/api/auth/me` | current user | yes |
-| PUT `/api/auth/profile-photo` | upload/replace profile photo (form field `image`, PNG/JPG/WEBP, max 5 MB) | yes |
-| GET, POST `/api/tasks` | list / create your tasks | yes |
-| PATCH, DELETE `/api/tasks/:id` | edit or tick done / delete your tasks | yes |
-| GET `/api/employees` | list employees | yes |
-| POST `/api/employees` | add an employee | admin |
-| PATCH, DELETE `/api/employees/:id` | edit / delete | admin |
-| GET `/api/admin/users` | list accounts | admin |
-| PATCH `/api/admin/users/:id/role` | assign `user` or `admin` | admin |
-| GET, POST `/api/uploads` | list / upload (form field `file`) | yes |
-| GET `/api/uploads/:id/download` | download | yes |
-| DELETE `/api/uploads/:id` | delete | yes |
+- `users`: login identity, role, active/disabled state
+- `employees`: workforce profile and optional `userId` link
+- `teams`: manager-owned team and explicit user membership
+- `tasks`: `createdBy -> User`, `assignedTo -> Employee`, `teamId -> Team`
+- `files`: upload metadata and owner
+- `notifications`: user-scoped task events
+
+The app does not reset or migrate data on startup. `npm run db:check` reads the configured database. Do not run `npm run db:reset -- --yes` against production.
+
+## Safe task assignment migration
+
+Back up the target database first. The migration defaults to a read-only dry run and prints unmatched or ambiguous employee-name assignments. It matches a legacy name only when exactly one employee has that name; otherwise it preserves the name in `legacyAssignedTo` and removes the unresolved assignment from the new reference field.
+
+```bash
+npm run db:migrate-task-assignments
+npm run db:migrate-task-assignments -- --apply --confirm-database pulsework
+```
+
+Replace `pulsework` with the exact database name shown by the dry run. Apply mode stores original task assignment/status/team fields in `taskAssignmentMigrationBackups`.
+
+Rollback restores those task fields (it intentionally retains migration-created teams so later application activity is not deleted):
+
+```bash
+npm run db:migrate-task-assignments -- --rollback --confirm-database pulsework
+```
+
+For unresolved assignments, link the employee to the correct account in Employee Management and reassign the task in its edit form.
+
+## API overview
+
+Login and registration set an HTTP-only `token` cookie and a readable `csrfToken` cookie. State-changing requests require `x-csrf-token` to match the CSRF cookie. Browser requests must include credentials.
+
+| Method and path | Purpose |
+|---|---|
+| `POST /api/auth/register`, `POST /api/auth/login` | Register or sign in |
+| `POST /api/auth/logout`, `GET /api/auth/me` | End session or get current user |
+| `PUT /api/auth/profile-photo` | Update profile image |
+| `GET /api/tasks?scope=mine\|created\|assigned\|team` | List tasks within user/team access; `team` is manager-only |
+| `GET /api/tasks/:id` | Read a task only when creator, assignee, or authorized manager |
+| `POST /api/tasks` | Create and assign a task to an active, linked employee |
+| `PATCH /api/tasks/:id`, `DELETE /api/tasks/:id` | Update or remove an authorized task; assignees may update status |
+| `GET /api/tasks/:id/image` | Authenticated task-image proxy |
+| `GET /api/employees?q=&department=&status=` | Search/filter employees |
+| `GET /api/employees/:id` | Employee details |
+| `POST /api/employees`, `PATCH /api/employees/:id`, `DELETE /api/employees/:id` | Admin employee management; employees with task history are deactivated, not erased |
+| `GET /api/admin/users` | Admin account list |
+| `PATCH /api/admin/users/:id/role`, `PATCH /api/admin/users/:id/status` | Admin role and active-state management |
+| `GET /api/uploads`, `POST /api/uploads` | List or upload the current user's files |
+| `GET /api/uploads/:id/download`, `DELETE /api/uploads/:id` | Owner-only file download or deletion |
+| `POST /api/ai/task-description` | Draft a task description |
+| `POST /api/ai/project-plan` | Generate a validated plan; accepts a PDF `syllabus` field or text description |
+| `GET /api/notifications`, `PATCH /api/notifications/:id/read` | User-scoped in-app notifications |
 
 ### Permission matrix
 
-| Route permission | Admin | User |
+| Route | Admin | User |
 |---|---|---|
-| `GET /api/tasks`, `POST /api/tasks`, `PATCH /api/tasks/:id` | Allow | Allow |
-| `DELETE /api/tasks/:id` | Allow | Allow |
-| `GET /api/employees` | Allow | Allow |
-| `POST /api/employees`, `PATCH /api/employees/:id`, `DELETE /api/employees/:id` | Allow | Deny (403) |
-| `/api/admin/users` and `/api/admin/users/:id/role` | Allow | Deny (403) |
-| `/api/uploads` and `/api/uploads/:id/*` | Allow | Allow |
-| AI feature (`ai:use`) | Allow | Allow |
+| Task list/create/update/delete | Allow within own/member teams | Allow only created or assigned tasks |
+| All team tasks | Allow for managed teams | Deny (403) |
+| Employee list/details | Allow | Allow |
+| Employee create/update/delete | Allow | Deny (403) |
+| Admin users and role/status updates | Allow | Deny (403) |
+| Own uploads and downloads | Allow | Allow |
+| AI planning and description | Allow | Allow |
+| Own notifications | Allow | Allow |
 
-Unauthenticated requests, invalid sessions, and unknown roles receive **401**. An authenticated user who lacks a route permission receives **403**. Tasks are scoped to their creator; trying to update or delete another user's task returns **404**.
+Unauthenticated, invalid, expired, disabled-account, or unknown-role requests return **401**. An authenticated user without a route permission receives **403**. For tasks outside a user's team or ownership, the API returns **404** to avoid disclosing that the task exists.
 
-Example (register):
+## Tests and checks
+
 ```bash
-curl -X POST http://localhost:5000/api/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Hari","email":"hari@college.edu","password":"Secret123"}'
+npm test
+npm run db:migrate-task-assignments
 ```
 
-## 6. Folders
+The API tests use model/provider mocks and do not write to MongoDB. The connectivity test runs only when `MONGODB_TEST_URI` points to a database ending in `_test`; otherwise it is skipped. Frontend checks:
+
+```bash
+npm --prefix ../PulseWork-Ai-Frontend run lint
+npm --prefix ../PulseWork-Ai-Frontend run build
 ```
-config/       cors, database, helmet
-controllers/  the logic of each route
-middleware/   authentication, role authorization, validation, upload, errors
-model/        database shapes: User, employee, Task, File
-routes/       URL -> controller
-services/     shared Cloudinary storage helpers
-validators/   Zod rules (same as the React forms)
-scripts/      database checks/reset and role management
-test/         tests
-uploads/      saved files
+
+## Repository layout
+
+```text
+config/       database, CORS, Cloudinary, permissions and security headers
+controllers/  auth, task, employee, upload, AI and notification endpoints
+middleware/   auth, authorization, CSRF, validation, upload and errors
+model/        User, Employee, Team, Task, File and Notification schemas
+routes/       API route registration
+services/     AI provider, Cloudinary storage, cookies, notifications and logs
+scripts/      database checks and guarded migrations
+test/         node:test API and DB-connectivity tests
+validators/   Zod request and generated-output schemas
 ```
-Never commit `.env`. The `.gitignore` already excludes it.

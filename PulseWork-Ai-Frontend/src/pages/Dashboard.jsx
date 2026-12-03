@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { ListChecks, CheckCircle2, Clock, AlertTriangle, Circle, Trash2, Plus, CalendarDays } from "lucide-react";
+import { ListChecks, CheckCircle2, Clock, AlertTriangle, Trash2, Plus, CalendarDays, Pencil } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 import FileUploads from "@/components/FileUploads";
+import NotificationCenter from "@/components/NotificationCenter";
 import StatCard from "@/components/StatCard";
-import { getSession } from "@/data/api";
+import { getApiUrl, getSession } from "@/data/api";
 import { useTasks, todayStr, formatDate } from "@/data/useTasks";
 import { btn, card, heading } from "@/theme";
 
@@ -15,6 +16,12 @@ const badge = {
   Medium: "bg-amber-500/15 text-amber-300",
   High: "bg-red-500/15 text-red-300",
 };
+const statuses = ["Pending", "In Progress", "Completed"];
+const statusBadge = {
+  Pending: "text-mist/70",
+  "In Progress": "text-amber-300",
+  Completed: "text-emerald-300",
+};
 
 const greeting = () => {
   const h = new Date().getHours();
@@ -22,37 +29,50 @@ const greeting = () => {
 };
 
 function Dashboard() {
-  const { tasks, loading, error, toggleTask, deleteTask } = useTasks();
-  const [filter, setFilter] = useState("All"); // All | Pending | Done
+  const session = getSession();
+  const isAdmin = session?.user?.role === "admin";
+  const [scope, setScope] = useState(isAdmin ? "team" : "mine");
+  const { tasks, loading, error, updateTaskStatus, deleteTask } = useTasks(scope);
+  const [filter, setFilter] = useState("All");
   const today = todayStr();
-  const userName = getSession()?.user?.name || "there";
+  const userName = session?.user?.name || "there";
 
-  // ----- numbers for the cards -----
   const total = tasks.length;
-  const done = tasks.filter((t) => t.done).length;
-  const pending = total - done;
-  const overdue = tasks.filter((t) => !t.done && t.dueDate < today).length;
-  const percent = total ? Math.round((done / total) * 100) : 0;
+  const completed = tasks.filter((task) => task.status === "Completed" || task.done).length;
+  const inProgress = tasks.filter((task) => task.status === "In Progress").length;
+  const pending = tasks.filter((task) => !task.status || task.status === "Pending").length;
+  const overdue = tasks.filter((task) => task.status !== "Completed" && !task.done && task.dueDate < today).length;
+  const percent = total ? Math.round((completed / total) * 100) : 0;
 
-  // ----- lists -----
-  const shown = tasks.filter((t) => filter === "All" || (filter === "Pending" ? !t.done : t.done));
-  const upcoming = tasks.filter((t) => !t.done).sort((a, b) => a.dueDate.localeCompare(b.dueDate)).slice(0, 3);
+  const shown = tasks.filter((task) => filter === "All" || (task.status || (task.done ? "Completed" : "Pending")) === filter);
+  const upcoming = tasks.filter((task) => task.status !== "Completed" && !task.done)
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate)).slice(0, 3);
 
-  // Open tasks per person
   const workload = Object.entries(
-    tasks.filter((t) => !t.done).reduce((acc, t) => ({ ...acc, [t.assignedTo]: (acc[t.assignedTo] || 0) + 1 }), {})
+    tasks.filter((task) => task.status !== "Completed" && !task.done).reduce((acc, task) => {
+      const name = task.assignedTo?.name || "Unassigned";
+      return { ...acc, [name]: (acc[name] || 0) + 1 };
+    }, {})
   );
   const maxLoad = Math.max(1, ...workload.map(([, n]) => n));
+  const scopes = [
+    { id: "mine", label: "My Tasks" },
+    { id: "created", label: "Created By Me" },
+    { id: "assigned", label: "Assigned Tasks" },
+    ...(isAdmin ? [{ id: "team", label: "All Team Tasks" }] : []),
+  ];
+  const currentScope = scopes.find((item) => item.id === scope)?.label || "My Tasks";
 
   return (
     <DashboardLayout title={`${greeting()}, ${userName}`} subtitle="Here is what is happening with your tasks today.">
 
       {/* STAT CARDS */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <StatCard icon={ListChecks} label="Total tasks" value={total} delay={0} />
-        <StatCard icon={CheckCircle2} label="Completed" value={done} delay={0.08} />
-        <StatCard icon={Clock} label="Pending" value={pending} delay={0.16} />
-        <StatCard icon={AlertTriangle} label="Overdue" value={overdue} delay={0.24} warn={overdue > 0} />
+        <StatCard icon={Clock} label="Pending" value={pending} delay={0.08} />
+        <StatCard icon={Clock} label="In progress" value={inProgress} delay={0.16} />
+        <StatCard icon={CheckCircle2} label="Completed" value={completed} delay={0.24} />
+        <StatCard icon={AlertTriangle} label="Overdue" value={overdue} delay={0.32} warn={overdue > 0} />
       </div>
 
       <div className="mt-6 grid gap-6 xl:grid-cols-3">
@@ -60,9 +80,19 @@ function Dashboard() {
         {/* TASK LIST */}
         <section className={`${card} p-6 xl:col-span-2`}>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-            <h2 className={`text-lg font-semibold ${heading}`}>My tasks</h2>
+            <div>
+              <h2 className={`text-lg font-semibold ${heading}`}>{currentScope}</h2>
+              <nav className="mt-3 flex flex-wrap gap-2" aria-label="Task scope">
+                {scopes.map((item) => (
+                  <button key={item.id} onClick={() => setScope(item.id)}
+                    className={`rounded-full px-3 py-1.5 text-xs transition ${scope === item.id ? "bg-mist text-ink" : "text-mist/60 hover:bg-mist/10"}`}>
+                    {item.label}
+                  </button>
+                ))}
+              </nav>
+            </div>
             <div className="flex items-center gap-2">
-              {["All", "Pending", "Done"].map((f) => (
+              {["All", ...statuses].map((f) => (
                 <button key={f} onClick={() => setFilter(f)}
                   className={`rounded-full px-4 py-1.5 text-sm transition ${filter === f ? "bg-mist text-ink" : "text-mist/60 hover:bg-mist/10"}`}>
                   {f}
@@ -86,34 +116,41 @@ function Dashboard() {
                 <motion.li key={t.id} layout initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }}
                   className="flex items-center gap-4 rounded-2xl border border-mist/10 bg-ink-deep/60 p-4">
 
-                  {/* tick button */}
-                  <button onClick={() => toggleTask(t.id)} aria-label="Mark done" className="shrink-0 text-mist/60 hover:text-mist">
-                    {t.done ? <CheckCircle2 className="text-mist" /> : <Circle />}
-                  </button>
-
                   <div className="min-w-0 flex-1">
-                    <p className={`truncate font-medium ${t.done ? "text-mist/40 line-through" : ""}`}>{t.title}</p>
+                    <p className={`truncate font-medium ${t.status === "Completed" || t.done ? "text-mist/40 line-through" : ""}`}>{t.title}</p>
                     <p className="truncate text-sm text-mist/50">{t.description}</p>
                   </div>
 
                   {t.imageUrl && (
-                    <a href={t.imageUrl} target="_blank" rel="noreferrer" aria-label={`Open image for ${t.title}`} className="shrink-0">
+                    <a href={getApiUrl(t.imageUrl)} target="_blank" rel="noreferrer" aria-label={`Open image for ${t.title}`} className="shrink-0">
                       <img src={t.imageUrl} alt={`${t.title} attachment`} className="h-12 w-12 rounded-lg object-cover" />
                     </a>
                   )}
 
                   <span className="hidden items-center gap-2 text-sm text-mist/70 sm:flex">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-mist/15 text-xs font-bold">{t.assignedTo[0]}</span>
-                    {t.assignedTo}
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-mist/15 text-xs font-bold">{t.assignedTo?.name?.[0] || "—"}</span>
+                    {t.assignedTo?.name || "Unassigned"}
                   </span>
 
-                  <span className={`hidden items-center gap-1 text-sm md:flex ${!t.done && t.dueDate < today ? "text-orange-400" : "text-mist/60"}`}>
+                  <span className={`hidden items-center gap-1 text-sm md:flex ${t.status !== "Completed" && !t.done && t.dueDate < today ? "text-orange-400" : "text-mist/60"}`}>
                     <CalendarDays size={14} /> {formatDate(t.dueDate)}
                   </span>
 
                   <span className={`rounded-full px-3 py-1 text-xs font-semibold ${badge[t.priority]}`}>{t.priority}</span>
 
-                  <button onClick={() => deleteTask(t.id)} aria-label="Delete task" className="text-mist/40 hover:text-red-400"><Trash2 size={16} /></button>
+                  <label className={`text-xs ${statusBadge[t.status] || statusBadge.Pending}`}>
+                    <span className="sr-only">Status for {t.title}</span>
+                    <select value={t.status || (t.done ? "Completed" : "Pending")} onChange={(event) => updateTaskStatus(t.id, event.target.value)}
+                      className="max-w-32 rounded-lg border border-mist/10 bg-ink px-2 py-2 text-xs">
+                      {statuses.map((status) => <option key={status} value={status}>{status}</option>)}
+                    </select>
+                  </label>
+                  {(isAdmin || t.createdBy === session?.user?.id) && (
+                    <>
+                      <Link to={`/tasks/${t.id}/edit`} aria-label={`Edit ${t.title}`} className="text-mist/40 hover:text-mist"><Pencil size={16} /></Link>
+                      <button onClick={() => deleteTask(t.id)} aria-label={`Delete ${t.title}`} className="text-mist/40 hover:text-red-400"><Trash2 size={16} /></button>
+                    </>
+                  )}
                 </motion.li>
               ))}
             </ul>
@@ -129,7 +166,7 @@ function Dashboard() {
             <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-mist/15">
               <motion.div className="h-full rounded-full bg-mist" initial={{ width: 0 }} animate={{ width: `${percent}%` }} transition={{ duration: 0.8 }} />
             </div>
-            <p className="mt-2 text-sm text-mist/50">{done} of {total} tasks completed</p>
+            <p className="mt-2 text-sm text-mist/50">{completed} of {total} tasks completed</p>
           </section>
 
           <section className={`${card} p-6`}>
@@ -145,6 +182,8 @@ function Dashboard() {
               </ul>
             )}
           </section>
+
+          <NotificationCenter />
 
           <section className={`${card} p-6`}>
             <h2 className={`mb-4 text-lg font-semibold ${heading}`}>Team workload</h2>

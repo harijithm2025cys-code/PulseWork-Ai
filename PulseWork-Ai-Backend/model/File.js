@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 
-// Information about each uploaded file (the file itself is saved in /uploads)
+// Metadata for Cloudinary assets and legacy local uploads.
 const fileSchema = new mongoose.Schema(
   {
     originalName: { type: String, required: true },
@@ -16,7 +16,16 @@ const fileSchema = new mongoose.Schema(
 );
 
 fileSchema.set("toJSON", {
-  transform: (_doc, ret) => { ret.id = ret._id; delete ret._id; delete ret.__v; delete ret.filename; return ret; },
+  transform: (_doc, ret) => {
+    ret.id = ret._id;
+    delete ret._id;
+    delete ret.__v;
+    delete ret.filename;
+    delete ret.url;
+    delete ret.publicId;
+    delete ret.resourceType;
+    return ret;
+  },
 });
 
 export default mongoose.model("File", fileSchema);

@@ -10,6 +10,8 @@ import taskRouter from "./routes/taskRouter.js";
 import employeeRouter from "./routes/employeeRouter.js";
 import adminRouter from "./routes/adminRouter.js";
 import uploadRouter from "./routes/uploadRouter.js";
+import aiRouter from "./routes/aiRouter.js";
+import notificationRouter from "./routes/notificationRouter.js";
 import { notFound, errorHandler } from "./middleware/errorMiddleware.js";
 
 const app = express();
@@ -44,6 +46,8 @@ app.use("/api/tasks", taskRouter);
 app.use("/api/employees", employeeRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/uploads", uploadRouter);
+app.use("/api/ai", aiRouter);
+app.use("/api/notifications", notificationRouter);
 
 app.use(notFound);
 app.use(errorHandler);

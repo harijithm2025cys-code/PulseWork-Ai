@@ -6,8 +6,23 @@ import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import { connectDB, disconnectDB } from "../config/dbConfig.js";
 
-test("connects to MongoDB", { skip: !(process.env.MONGODB_URI || process.env.MONGO_URI) && "MongoDB URI not set in .env" }, async () => {
-  await connectDB();
-  assert.equal(mongoose.connection.readyState, 1); // 1 = connected
-  await disconnectDB();
+const testUri = process.env.MONGODB_TEST_URI;
+if (testUri) {
+  const databaseName = new URL(testUri).pathname.replace(/^\/+/, "").split("/")[0];
+  if (!/_test$/i.test(databaseName)) {
+    throw new Error("MONGODB_TEST_URI must target a database whose name ends in _test");
+  }
+}
+
+test("connects to the isolated test database", { skip: !testUri && "MONGODB_TEST_URI not set" }, async () => {
+  const previousUri = process.env.MONGODB_URI;
+  process.env.MONGODB_URI = testUri;
+  try {
+    await connectDB();
+    assert.equal(mongoose.connection.readyState, 1); // 1 = connected
+  } finally {
+    await disconnectDB();
+    if (previousUri === undefined) delete process.env.MONGODB_URI;
+    else process.env.MONGODB_URI = previousUri;
+  }
 });

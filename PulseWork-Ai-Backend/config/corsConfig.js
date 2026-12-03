@@ -22,10 +22,12 @@ for (const origin of configuredOrigins) {
   }
 }
 
+export const isAllowedOrigin = (origin) => allowed.has(origin);
+
 export default cors({
   origin: (origin, cb) => {
     // no origin = tools like Postman or curl, allow them
-    if (!origin || allowed.has(origin)) return cb(null, true);
+    if (!origin || isAllowedOrigin(origin)) return cb(null, true);
     cb(new Error("Not allowed by CORS"));
   },
   credentials: true,

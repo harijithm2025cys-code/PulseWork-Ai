@@ -1,18 +1,14 @@
 import { timingSafeEqual } from "node:crypto";
+import { isAllowedOrigin } from "../config/corsConfig.js";
 import { logSecurityEvent } from "../services/securityLog.js";
 
 const stateChangingMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const allowedOrigins = () =>
-  new Set((process.env.CORS_ORIGINS || "")
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean));
 
 export default function csrfProtect(req, res, next) {
   if (!stateChangingMethods.has(req.method)) return next();
 
   const origin = req.get("Origin");
-  if (origin && !allowedOrigins().has(origin)) {
+  if (origin && !isAllowedOrigin(origin)) {
     logSecurityEvent("csrf_failure", req, { reason: "origin" });
     return res.status(403).json({ message: "Invalid request origin" });
   }

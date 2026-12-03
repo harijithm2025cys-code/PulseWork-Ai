@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "react-router-dom";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { User, Mail, Lock, ShieldCheck } from "lucide-react";
@@ -32,8 +32,8 @@ const barColors = ["bg-red-500", "bg-amber-500", "bg-lime-400", "bg-mist"];
 function Register() {
   const navigate = useNavigate();
   const [apiError, setApiError] = useState("");
-  const { register, handleSubmit, watch, formState: { errors } } = useForm({ resolver: zodResolver(schema) });
-  const score = strength(watch("password"));
+  const { register, handleSubmit, control, formState: { errors } } = useForm({ resolver: zodResolver(schema) });
+  const score = strength(useWatch({ control, name: "password" }));
 
   const onSubmit = async (data) => {
     setApiError("");

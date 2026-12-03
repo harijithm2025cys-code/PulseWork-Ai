@@ -10,6 +10,7 @@
     "test": "node --test",
     "db:check": "node scripts/dbCheck.js",
     "db:reset": "node scripts/dbReset.js",
+    "db:migrate-task-assignments": "node scripts/migrateTaskAssignments.js",
     "user:set-role": "node scripts/setUserRole.js"
   },
   "dependencies": {
@@ -24,6 +25,7 @@
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.13.1",
     "multer": "^2.5.0",
+    "pdf-parse": "^2.4.5",
     "zod": "^4.6.7"
   }
 }

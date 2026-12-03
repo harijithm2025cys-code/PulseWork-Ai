@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { apiRequest } from "@/data/api";
+import { apiRequest, getApiUrl } from "@/data/api";
 import { card, heading } from "@/theme";
 
 function FileUploads() {
@@ -56,7 +56,7 @@ function FileUploads() {
 
   return (
     <section className={`${card} mt-6 p-6`}>
-      <h2 className={`mb-4 text-lg font-semibold ${heading}`}>Team files</h2>
+      <h2 className={`mb-4 text-lg font-semibold ${heading}`}>My files</h2>
       <form onSubmit={upload} className="flex flex-wrap items-center gap-3">
         <input
           type="file"
@@ -75,7 +75,7 @@ function FileUploads() {
             <li key={file.id} className="flex items-center justify-between gap-3 py-3 text-sm">
               <span className="min-w-0 truncate">{file.originalName}</span>
               <div className="flex shrink-0 gap-3">
-                {file.url && <a href={file.url} target="_blank" rel="noreferrer" className="text-mist/70 hover:text-mist">Open</a>}
+                <a href={getApiUrl(`/uploads/${file.id}/download`)} target="_blank" rel="noreferrer" className="text-mist/70 hover:text-mist">Open</a>
                 <button type="button" onClick={() => remove(file.id)} className="text-red-300 hover:text-red-200">Delete</button>
               </div>
             </li>

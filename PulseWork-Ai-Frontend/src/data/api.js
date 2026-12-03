@@ -1,5 +1,8 @@
-const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:5000/api").replace(/\/$/, "");
+const defaultApiUrl = `${window.location.protocol}//${window.location.hostname}:5000/api`;
+const API_URL = (import.meta.env.VITE_API_URL || defaultApiUrl).replace(/\/$/, "");
 const SESSION_KEY = "pulsework-session";
+
+export const getApiUrl = (path) => `${API_URL}${path}`;
 
 export function getSession() {
   const saved = localStorage.getItem(SESSION_KEY);
@@ -55,7 +58,10 @@ export async function apiRequest(path, { auth = true, ...options } = {}) {
   }
 
   if (!response.ok) {
-    if (response.status === 401 && auth) clearSession();
+    if (response.status === 401 && auth) {
+      clearSession();
+      window.dispatchEvent(new Event("pulsework:session-expired"));
+    }
     const fieldErrors = body?.errors ? Object.values(body.errors).join(" ") : "";
     throw new Error(fieldErrors || body?.message || `API request failed (${response.status})`);
   }

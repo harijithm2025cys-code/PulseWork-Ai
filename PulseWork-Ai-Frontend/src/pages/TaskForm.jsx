@@ -1,10 +1,10 @@
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { motion } from "framer-motion";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ClipboardList, CalendarDays } from "lucide-react";
+import { ClipboardList, CalendarDays, Sparkles } from "lucide-react";
 import Logo from "@/components/Logo";
 import ProfilePhoto from "@/components/ProfilePhoto";
 import { apiRequest } from "@/data/api";
@@ -34,15 +34,57 @@ const schema = z.object({
 
 function TaskForm() {
   const navigate = useNavigate();
+  const { taskId } = useParams();
   const [apiError, setApiError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [loadingTask, setLoadingTask] = useState(Boolean(taskId));
+  const [generatingDescription, setGeneratingDescription] = useState(false);
+  const [aiError, setAiError] = useState("");
   const [selectedImage, setSelectedImage] = useState(null);
   const [imageError, setImageError] = useState("");
   const [imagePreview, setImagePreview] = useState("");
-  const { register, handleSubmit, formState: { errors } } = useForm({
+  const [employees, setEmployees] = useState([]);
+  const [employeesLoading, setEmployeesLoading] = useState(true);
+  const { register, handleSubmit, control, getValues, setValue, formState: { errors } } = useForm({
     resolver: zodResolver(schema),
     defaultValues: { assignedTo: "", priority: "Medium" },
   });
+  const taskTitle = useWatch({ control, name: "title" });
+
+  useEffect(() => {
+    let active = true;
+    apiRequest("/employees?status=active&assignable=true")
+      .then(({ employees: results }) => {
+        if (active) setEmployees(results);
+      })
+      .catch((error) => {
+        if (active) setApiError(error.message);
+      })
+      .finally(() => {
+        if (active) setEmployeesLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!taskId) return undefined;
+    let active = true;
+    apiRequest(`/tasks/${taskId}`)
+      .then(({ task }) => {
+        if (!active) return;
+        for (const field of ["title", "description", "priority", "dueDate"]) {
+          setValue(field, task[field] || "");
+        }
+        setValue("assignedTo", task.assignedTo?.id || "");
+      })
+      .catch((error) => {
+        if (active) setApiError(error.message);
+      })
+      .finally(() => {
+        if (active) setLoadingTask(false);
+      });
+    return () => { active = false; };
+  }, [taskId, setValue]);
 
   useEffect(() => () => {
     if (imagePreview) URL.revokeObjectURL(imagePreview);
@@ -52,6 +94,14 @@ function TaskForm() {
     setApiError("");
     setSaving(true);
     try {
+      if (taskId) {
+        await apiRequest(`/tasks/${taskId}`, {
+          method: "PATCH",
+          body: JSON.stringify(data),
+        });
+        navigate("/dashboard");
+        return;
+      }
       const body = new FormData();
       Object.entries(data).forEach(([key, value]) => body.append(key, value));
       if (selectedImage) body.append("image", selectedImage);
@@ -63,6 +113,26 @@ function TaskForm() {
       setSaving(false);
     }
   };
+
+  const generateDescription = async () => {
+    setAiError("");
+    setGeneratingDescription(true);
+    try {
+      const { description } = await apiRequest("/ai/task-description", {
+        method: "POST",
+        body: JSON.stringify({
+          title: getValues("title"),
+          context: getValues("description") || "",
+        }),
+      });
+      setValue("description", description, { shouldDirty: true, shouldValidate: true });
+    } catch (error) {
+      setAiError(error.message);
+    } finally {
+      setGeneratingDescription(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-ink text-mist">
       {/* Top bar */}
@@ -73,16 +143,16 @@ function TaskForm() {
 
       <main className="relative mx-auto max-w-2xl px-6 py-10">
         <div className="pointer-events-none absolute left-1/2 top-0 h-72 w-72 -translate-x-1/2 rounded-full bg-mist/10 blur-3xl" />
-        <p className="relative mb-4 text-sm text-mist/50"><Link to="/dashboard" className="hover:text-mist">Dashboard</Link> / <span className="text-mist/80">New task</span></p>
+        <p className="relative mb-4 text-sm text-mist/50"><Link to="/dashboard" className="hover:text-mist">Dashboard</Link> / <span className="text-mist/80">{taskId ? "Edit task" : "New task"}</span></p>
 
         <motion.section
           initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}
           className={`${card} relative p-8 shadow-2xl shadow-black/20`}
         >
-          <h1 className={`text-2xl font-bold text-mist ${heading}`}>Create New Task</h1>
-          <p className="mb-6 mt-1 text-mist/60">Fill in the details and assign it to a teammate.</p>
+          <h1 className={`text-2xl font-bold text-mist ${heading}`}>{taskId ? "Edit Task" : "Create New Task"}</h1>
+          <p className="mb-6 mt-1 text-mist/60">{taskId ? "Update the task details and assignment." : "Fill in the details and assign it to a teammate."}</p>
 
-          <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-1">
+          {loadingTask ? <p className="py-8 text-center text-mist/60">Loading task...</p> : <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-1">
 
             <FormField label="Task title" htmlFor="title" error={errors.title?.message}>
               <IconInput id="title" icon={ClipboardList} placeholder="e.g. Design the dashboard"
@@ -90,11 +160,23 @@ function TaskForm() {
             </FormField>
 
             <FormField label="Description" htmlFor="description" error={errors.description?.message}>
-              <textarea id="description" rows={3} placeholder="What needs to be done?"
-                className={fieldClass} {...register("description")} />
+              <div className="space-y-2">
+                <textarea id="description" rows={3} placeholder="What needs to be done?"
+                  className={fieldClass} {...register("description")} />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {!taskId && <button type="button" onClick={generateDescription}
+                    disabled={generatingDescription || (taskTitle?.trim().length ?? 0) < 3}
+                    className="inline-flex items-center gap-2 text-sm font-semibold text-mist hover:underline disabled:cursor-not-allowed disabled:opacity-50">
+                    <Sparkles size={15} />
+                    {generatingDescription ? "Generating..." : "Draft with Gemini"}
+                  </button>}
+                  <span className="text-xs text-mist/50">Title and notes are sent to Gemini.</span>
+                </div>
+                {aiError && <p role="alert" className="text-sm text-red-300">{aiError}</p>}
+              </div>
             </FormField>
 
-            <div className="py-2">
+            {!taskId && <div className="py-2">
               <label htmlFor="task-image" className="mb-2 block text-sm font-medium text-mist/80">Task image (optional)</label>
               <input
                 id="task-image"
@@ -125,11 +207,18 @@ function TaskForm() {
               />
               {imageError && <p role="alert" className="mt-2 text-sm text-red-300">{imageError}</p>}
               {imagePreview && <img src={imagePreview} alt="Selected task attachment preview" className="mt-3 max-h-48 rounded-xl object-contain" />}
-            </div>
+            </div>}
 
             <FormField label="Assigned employee" htmlFor="assignedTo" error={errors.assignedTo?.message}>
-              <IconInput id="assignedTo" placeholder="Enter a teammate's name"
-                error={!!errors.assignedTo} {...register("assignedTo")} />
+              <select id="assignedTo" className={`${fieldClass} ${errors.assignedTo ? "border-red-400" : ""}`} {...register("assignedTo")} disabled={employeesLoading}>
+                <option value="">{employeesLoading ? "Loading employees..." : "Choose an employee"}</option>
+                {employees.map((employee) => (
+                  <option key={employee.id} value={employee.id}>
+                    {employee.name} · {employee.department} · {employee.designation || employee.role}
+                  </option>
+                ))}
+              </select>
+              {!employeesLoading && employees.length === 0 && <p className="mt-2 text-sm text-mist/50">No active employees are available. Ask an admin to add an employee.</p>}
             </FormField>
 
             <div className="grid gap-x-4 sm:grid-cols-2">
@@ -157,12 +246,12 @@ function TaskForm() {
 
             <div className="space-y-2 pt-2">
               {apiError && <p role="alert" className="rounded-xl bg-red-500/10 p-3 text-sm text-red-300">{apiError}</p>}
-              <button type="submit" disabled={saving} className={`${btn.base} ${btn.primary} w-full disabled:cursor-wait disabled:opacity-60`}>
-                {saving ? "Creating..." : "Create Task"}
+              <button type="submit" disabled={saving || employeesLoading} className={`${btn.base} ${btn.primary} w-full disabled:cursor-wait disabled:opacity-60`}>
+                {saving ? "Saving..." : taskId ? "Save Task" : "Create Task"}
               </button>
               <Link to="/dashboard" className={`${btn.base} ${btn.ghost} w-full`}>Cancel</Link>
             </div>
-          </form>
+          </form>}
         </motion.section>
       </main>
     </div>

@@ -40,7 +40,7 @@ export async function login(req, res) {
   const { email, password } = req.body;
   const user = await User.findOne({ email }).select("+password");
   const ok = await bcrypt.compare(password, user ? user.password : dummyHash);
-  if (!user || !ok) {
+  if (!user || !ok || user.isActive === false) {
     logSecurityEvent("failed_login", req);
     return res.status(401).json({ message: "Invalid email or password" });
   }
