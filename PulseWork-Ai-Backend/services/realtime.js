@@ -4,6 +4,7 @@ import Team from "../model/Team.js";
 import User from "../model/User.js";
 import { isAllowedOrigin } from "../config/corsConfig.js";
 import { authenticateAccessToken, AuthenticationServiceUnavailable } from "./accessTokenAuth.js";
+import { logger } from "./logger.js";
 
 let io;
 
@@ -62,7 +63,7 @@ export function attachRealtimeServer(server) {
       }).select("_id");
       for (const team of teams) socket.join(`team:${team.id || team._id}`);
     } catch (error) {
-      console.error("Could not join user team rooms:", error.message);
+      logger.error({ err: error, userId }, "Could not join user team rooms");
       socket.disconnect(true);
     }
   });
@@ -126,7 +127,7 @@ export async function emitTaskEvent(event, task) {
   try {
     recipients = await getTaskViewers(task);
   } catch (error) {
-    console.error("Could not resolve task event recipients:", error);
+    logger.error({ err: error }, "Could not resolve task event recipients");
     return;
   }
   emitToUsers([...recipients], event, {
@@ -142,7 +143,7 @@ export async function emitCommentEvent(comment, task) {
   try {
     recipients = await getTaskViewers(task);
   } catch (error) {
-    console.error("Could not resolve comment event recipients:", error);
+    logger.error({ err: error }, "Could not resolve comment event recipients");
     return;
   }
   emitToUsers([...recipients], "comment:created", {

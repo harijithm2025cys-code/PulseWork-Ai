@@ -21,6 +21,7 @@ import {
 import { clearRefreshCookies, getRefreshCookie, setRefreshCookies } from "../services/authCookies.js";
 import { buildAppUrl, isEmailDeliveryConfigured, sendEmail } from "../services/emailDelivery.js";
 import { createOneTimeAuthToken, hashOneTimeToken } from "../services/oneTimeAuthTokens.js";
+import { logger } from "../services/logger.js";
 
 const configuredBcryptCost = Number.parseInt(process.env.BCRYPT_COST || "12", 10);
 const BCRYPT_COST = Number.isFinite(configuredBcryptCost)
@@ -377,13 +378,13 @@ export async function updateProfilePhoto(req, res) {
     await user.save();
   } catch (error) {
     await deleteCloudinaryAsset(uploaded.public_id, uploaded.resource_type)
-      .catch((cleanupError) => console.error("Could not remove unreferenced profile photo:", cleanupError.message));
+      .catch((cleanupError) => logger.error({ err: cleanupError, publicId: uploaded.public_id }, "Could not remove unreferenced profile photo"));
     throw error;
   }
 
   if (previous.publicId) {
     await deleteCloudinaryAsset(previous.publicId, previous.resourceType)
-      .catch((cleanupError) => console.error("Could not remove replaced profile photo:", cleanupError.message));
+      .catch((cleanupError) => logger.error({ err: cleanupError, publicId: previous.publicId }, "Could not remove replaced profile photo"));
   }
   res.json({ user });
 }

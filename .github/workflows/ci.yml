@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: PulseWork-Ai-Backend/package-lock.json
+      - run: npm ci
+        working-directory: PulseWork-Ai-Backend
+      - run: npm test
+        working-directory: PulseWork-Ai-Backend
+      - run: npm audit --audit-level=high
+        working-directory: PulseWork-Ai-Backend
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: PulseWork-Ai-Frontend/package-lock.json
+      - run: npm ci
+        working-directory: PulseWork-Ai-Frontend
+      - run: npm run lint
+        working-directory: PulseWork-Ai-Frontend
+      - run: npm run build
+        working-directory: PulseWork-Ai-Frontend
+      - run: npm audit --audit-level=high
+        working-directory: PulseWork-Ai-Frontend

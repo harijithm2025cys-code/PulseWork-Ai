@@ -15,6 +15,7 @@ import { dateAtEndOfDay, DEFAULT_TIME_ZONE, normalizeTimeZone } from "../service
 import { withTransaction } from "../services/transactions.js";
 import { canManageTeam, isTeamMember } from "../services/teamAccess.js";
 import { emitNotificationEvent, emitTaskEvent } from "../services/realtime.js";
+import { logger } from "../services/logger.js";
 
 const notFound = (res) => res.status(404).json({ message: "Task not found" });
 
@@ -94,7 +95,8 @@ function publishNotificationEvents(events) {
 
 // GET /api/tasks?scope=mine|created|assigned|team
 export async function listTasks(req, res) {
-  const scope = req.query.scope || (req.user.role === "admin" ? "team" : "mine");
+  const query = req.validatedQuery;
+  const scope = query.scope || (req.user.role === "admin" ? "team" : "mine");
   if (!["mine", "created", "assigned", "team"].includes(scope)) {
     return res.status(400).json({ message: "Choose a valid task scope" });
   }
@@ -105,7 +107,10 @@ export async function listTasks(req, res) {
     logSecurityEvent("forbidden", req, { resource: "team_tasks" });
     return res.status(403).json({ message: "Forbidden" });
   }
-  const filter = { teamId: { $in: teamIds } };
+  const visibleTeamIds = query.teamId
+    ? teamIds.filter((teamId) => String(teamId) === query.teamId)
+    : teamIds;
+  const filter = { teamId: { $in: visibleTeamIds } };
   if (scope === "team") {
     // Admin team access is limited to teams managed by the authenticated admin.
   } else if (scope === "created") {
@@ -120,9 +125,39 @@ export async function listTasks(req, res) {
       ...(employee ? [{ assignedTo: employee._id }] : []),
     ];
   }
+  if (query.status?.length) filter.status = { $in: query.status };
+  if (query.priority) filter.priority = query.priority;
+  if (query.assignedTo) filter.assignedTo = query.assignedTo;
+  if (query.projectId) filter.projectId = query.projectId;
+  if (query.search) {
+    const escapedSearch = query.search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    filter.$and = [{
+      $or: [
+        { title: { $regex: escapedSearch, $options: "i" } },
+        { description: { $regex: escapedSearch, $options: "i" } },
+      ],
+    }];
+  }
 
-  const tasks = await populatedTaskQuery(Task.find(filter)).sort({ createdAt: -1 });
-  res.json({ tasks });
+  const sortDirection = query.sortOrder === "asc" ? 1 : -1;
+  const sort = { [query.sortBy]: sortDirection, _id: sortDirection };
+  const skip = (query.page - 1) * query.limit;
+  const [total, tasks] = await Promise.all([
+    Task.countDocuments(filter),
+    populatedTaskQuery(Task.find(filter))
+      .sort(sort)
+      .skip(skip)
+      .limit(query.limit),
+  ]);
+  res.json({
+    tasks,
+    pagination: {
+      page: query.page,
+      limit: query.limit,
+      total,
+      totalPages: Math.ceil(total / query.limit),
+    },
+  });
 }
 
 export async function getTask(req, res) {
@@ -270,7 +305,7 @@ export async function createTask(req, res) {
   } catch (error) {
     if (uploaded) {
       await deleteCloudinaryAsset(uploaded.public_id, uploaded.resource_type)
-        .catch((cleanupError) => console.error("Could not remove unreferenced task image:", cleanupError.message));
+        .catch((cleanupError) => logger.error({ err: cleanupError, publicId: uploaded.public_id }, "Could not remove unreferenced task image"));
     }
     throw error;
   }
@@ -527,7 +562,7 @@ export async function deleteTask(req, res) {
   await emitTaskEvent("task:deleted", deletedTask);
   if (task.imagePublicId) {
     await deleteCloudinaryAsset(task.imagePublicId, task.imageResourceType || "image")
-      .catch((error) => console.error("Could not remove deleted task image:", error.message));
+      .catch((error) => logger.error({ err: error, publicId: task.imagePublicId }, "Could not remove deleted task image"));
   }
   res.json({ message: "Task deleted" });
 }

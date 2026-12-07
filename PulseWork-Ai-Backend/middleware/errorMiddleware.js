@@ -1,4 +1,5 @@
 import { logSecurityEvent } from "../services/securityLog.js";
+import { logger } from "../services/logger.js";
 
 export const notFound = (req, res) => res.status(404).json({ message: `Route not found: ${req.method} ${req.originalUrl}` });
 
@@ -15,7 +16,10 @@ export const errorHandler = (err, req, res, _next) => {
   else if (err.message === "Not allowed by CORS") status = 403;
 
   if (status === 403) logSecurityEvent("forbidden", req);
-  if (status === 500) { console.error(err); message = "Server error"; } // don't leak details
+  if (status === 500) {
+    logger.error({ err, requestId: req.id }, "request failed");
+    message = "Server error";
+  }
   const body = { message };
   if (err.code === "verification_email_delivery_failed") body.code = err.code;
   res.status(status).json(body);

@@ -1,0 +1,56 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { validateEnv } from "../config/env.js";
+
+const runtimeEnv = {
+  MONGODB_URI: "mongodb://localhost:27017/pulsework",
+  JWT_SECRET: "a-secure-test-secret-that-is-at-least-32-characters",
+};
+
+test("environment validation applies safe defaults and accepts runtime configuration", () => {
+  const parsed = validateEnv(runtimeEnv, { requireRuntime: true });
+
+  assert.equal(parsed.PORT, 5000);
+  assert.equal(parsed.LOG_LEVEL, "info");
+  assert.equal(parsed.APP_URL, "http://localhost:5173");
+});
+
+test("runtime validation reports missing required values", () => {
+  assert.throws(
+    () => validateEnv({}, { requireRuntime: true }),
+    /MONGODB_URI, JWT_SECRET must be set/
+  );
+});
+
+test("legacy Mongo settings are rejected with replacement guidance", () => {
+  assert.throws(
+    () => validateEnv({ ...runtimeEnv, MONGO_URI: runtimeEnv.MONGODB_URI }),
+    /MONGO_URI: is no longer supported/
+  );
+});
+
+test("the documented placeholder JWT secret is rejected", () => {
+  assert.throws(
+    () => validateEnv({
+      ...runtimeEnv,
+      JWT_SECRET: "replace-with-a-random-secret-at-least-32-characters",
+    }),
+    /must be replaced with a unique random value/
+  );
+});
+
+test("invalid or partial provider configuration fails before startup", () => {
+  assert.throws(
+    () => validateEnv({ ...runtimeEnv, CLOUDINARY_CLOUD_NAME: "cloud" }),
+    /configure all three Cloudinary variables/
+  );
+  assert.throws(
+    () => validateEnv({ ...runtimeEnv, REDIS_URL: "http://localhost:6379" }),
+    /must use redis:\/\/ or rediss:\/\//
+  );
+  assert.equal(validateEnv({ ...runtimeEnv, TRUST_PROXY: "loopback,10.0.0.0/8" }).TRUST_PROXY, "loopback,10.0.0.0/8");
+  assert.throws(
+    () => validateEnv({ ...runtimeEnv, TRUST_PROXY: "not-a-proxy" }),
+    /must be a boolean, hop count, proxy keyword/
+  );
+});

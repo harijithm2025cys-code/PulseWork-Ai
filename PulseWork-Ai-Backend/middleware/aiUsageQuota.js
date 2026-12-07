@@ -1,5 +1,6 @@
 import AIDailyUsage from "../model/AIDailyUsage.js";
 import AIUsageLog from "../model/AIUsageLog.js";
+import { logger } from "../services/logger.js";
 
 const configuredLimit = Number.parseInt(process.env.AI_DAILY_QUOTA || "50", 10);
 const DAILY_LIMIT = Number.isInteger(configuredLimit) && configuredLimit > 0 ? configuredLimit : 50;
@@ -40,7 +41,7 @@ export default function aiUsageQuota(operation) {
         userId: req.user.id,
         operation,
         statusCode: res.statusCode,
-      }).catch((error) => console.error("Could not save AI usage log:", error.message));
+      }).catch((error) => logger.error({ err: error, userId: req.user.id, operation }, "Could not save AI usage log"));
     });
     next();
   };

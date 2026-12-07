@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import File from "../model/File.js";
 import { uploadDir } from "../middleware/uploadMiddleware.js";
 import { deleteCloudinaryAsset, fetchCloudinaryAsset, uploadToCloudinary } from "../services/cloudinaryStorage.js";
+import { logger } from "../services/logger.js";
 
 // POST /api/uploads   (form-data, field name "file")
 export async function uploadFile(req, res) {
@@ -24,7 +25,7 @@ export async function uploadFile(req, res) {
     res.status(201).json({ file });
   } catch (error) {
     await deleteCloudinaryAsset(uploaded.public_id, uploaded.resource_type)
-      .catch((cleanupError) => console.error("Could not remove unreferenced Cloudinary upload:", cleanupError.message));
+      .catch((cleanupError) => logger.error({ err: cleanupError, publicId: uploaded.public_id }, "Could not remove unreferenced Cloudinary upload"));
     throw error;
   }
 }

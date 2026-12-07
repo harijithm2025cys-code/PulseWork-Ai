@@ -114,6 +114,31 @@ export const taskUpdateSchema = taskSchema
   })
   .refine((d) => Object.keys(d).length > 0, { error: "Send at least one field to update" });
 
+const taskStatus = z.enum(["Pending", "In Progress", "Review", "Completed"]);
+const taskPriority = z.enum(["Low", "Medium", "High"]);
+const queryStatuses = z.preprocess(
+  (value) => value === undefined
+    ? undefined
+    : Array.isArray(value)
+      ? value
+      : String(value).split(","),
+  z.array(taskStatus).max(4)
+).optional();
+
+export const tasksQuerySchema = z.object({
+  scope: z.string().optional(),
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  sortBy: z.enum(["createdAt", "updatedAt", "dueDate", "title", "priority", "status"]).default("createdAt"),
+  sortOrder: z.enum(["asc", "desc"]).default("desc"),
+  search: z.string().trim().min(1).max(200).optional(),
+  status: queryStatuses,
+  priority: taskPriority.optional(),
+  assignedTo: objectId.optional(),
+  teamId: objectId.optional(),
+  projectId: objectId.optional(),
+});
+
 export const teamCreateSchema = z.object({
   name: z.string().trim().min(2).max(100),
   timeZone: z.string().trim().min(1).max(100).optional(),

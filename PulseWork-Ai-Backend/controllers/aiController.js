@@ -74,6 +74,7 @@ export async function generateProjectPlan(req, res) {
         "Do not include markdown fences. Do not invent people or claim the plan has been saved.",
       ].join(" "),
       generationConfig: { temperature: 0.2, maxOutputTokens: 3000, responseMimeType: "application/json" },
+      timeoutMs: 60_000,
     });
 
     let response;

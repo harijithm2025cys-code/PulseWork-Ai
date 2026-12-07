@@ -4,6 +4,7 @@ import Task from "../model/Task.js";
 import Team from "../model/Team.js";
 import User from "../model/User.js";
 import { createNotification } from "../services/notifications.js";
+import { logger } from "../services/logger.js";
 
 const OPEN_STATUSES = ["Pending", "In Progress", "Review"];
 
@@ -90,10 +91,10 @@ export async function sendDailyDigests(now = new Date()) {
 
 export function startNotificationJobs() {
   const dueScan = cron.schedule("*/5 * * * *", () => {
-    scanDueTasks().catch((error) => console.error("Due-task notification scan failed:", error));
+    scanDueTasks().catch((error) => logger.error({ err: error }, "Due-task notification scan failed"));
   });
   const digest = cron.schedule("0 9 * * *", () => {
-    sendDailyDigests().catch((error) => console.error("Daily notification digest failed:", error));
+    sendDailyDigests().catch((error) => logger.error({ err: error }, "Daily notification digest failed"));
   }, { timezone: "Asia/Kolkata" });
   return () => {
     dueScan.stop();

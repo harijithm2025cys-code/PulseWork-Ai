@@ -1,9 +1,9 @@
-import "dotenv/config";
 import express from "express";
 import mongoose from "mongoose";
-import cloudinary, { configureCloudinary } from "./config/cloudinaryConfig.js";
+import { validateEnv } from "./config/env.js";
 import corsConfig from "./config/corsConfig.js";
 import helmetConfig from "./config/helmetConfig.js";
+import requestLogger from "./middleware/requestLogger.js";
 import authRouter from "./routes/authRouter.js";
 import taskRouter from "./routes/taskRouter.js";
 import employeeRouter from "./routes/employeeRouter.js";
@@ -15,10 +15,14 @@ import teamRouter from "./routes/teamRouter.js";
 import projectRouter from "./routes/projectRouter.js";
 import commentRouter from "./routes/commentRouter.js";
 import { notFound, errorHandler } from "./middleware/errorMiddleware.js";
+import { getCloudinaryHealthStatus, refreshCloudinaryHealth } from "./services/dependencyHealth.js";
+import { configureLogger } from "./services/logger.js";
 
 const app = express();
-const configuredTrustProxy = process.env.TRUST_PROXY;
-if (configuredTrustProxy) {
+const environment = validateEnv();
+configureLogger(environment.LOG_LEVEL);
+const configuredTrustProxy = environment.TRUST_PROXY;
+if (configuredTrustProxy !== "0") {
   app.set(
     "trust proxy",
     configuredTrustProxy === "true"
@@ -33,27 +37,24 @@ if (configuredTrustProxy) {
 
 app.use(helmetConfig);
 app.use(corsConfig);
+app.use(requestLogger);
 app.use(express.json({ limit: "10kb" })); // reject huge request bodies
 
 app.get("/api/health", (_req, res) => res.json({ status: "ok", time: new Date().toISOString() }));
 
-app.get("/api/health/dependencies", async (_req, res) => {
-  let cloudinaryStatus = "not_configured";
-  if (configureCloudinary()) {
-    try {
-      await cloudinary.api.ping();
-      cloudinaryStatus = "connected";
-    } catch {
-      cloudinaryStatus = "unreachable";
-    }
-  }
-  const mongodbStatus = mongoose.connection.readyState === 1 ? "connected" : "not_connected";
-  const ready = mongodbStatus === "connected" && cloudinaryStatus === "connected";
-  res.status(ready ? 200 : 503).json({
-    status: ready ? "ok" : "error",
-    checks: { mongodb: mongodbStatus, cloudinary: cloudinaryStatus },
+app.get("/api/health/live", (_req, res) => res.json({ status: "live" }));
+
+const readiness = (_req, res) => {
+  refreshCloudinaryHealth();
+  const mongoReady = mongoose.connection.readyState === 1;
+  const cloudinaryStatus = getCloudinaryHealthStatus();
+  res.status(mongoReady ? 200 : 503).json({
+    status: !mongoReady ? "not_ready" : cloudinaryStatus === "healthy" ? "ready" : "degraded",
   });
-});
+};
+
+app.get("/api/health/ready", readiness);
+app.get("/api/health/dependencies", readiness);
 
 app.use("/api/auth", authRouter);
 app.use("/api/tasks", taskRouter);

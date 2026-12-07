@@ -4,11 +4,12 @@ import validate from "../middleware/validate.js";
 import requireAuth from "../middleware/authMiddleware.js";
 import { authorize } from "../middleware/authorize.js";
 import { imageUpload } from "../middleware/uploadMiddleware.js";
-import { taskSchema, taskUpdateSchema } from "../validators/schemas.js";
+import validateQuery from "../middleware/validateQuery.js";
+import { taskSchema, taskUpdateSchema, tasksQuerySchema } from "../validators/schemas.js";
 
 const router = Router();
 
-router.get("/", requireAuth, authorize("task:read"), listTasks);
+router.get("/", requireAuth, authorize("task:read"), validateQuery(tasksQuerySchema), listTasks);
 router.get("/:id", requireAuth, authorize("task:read"), getTask);
 router.get("/:id/image", requireAuth, authorize("task:read"), downloadTaskImage);
 router.post("/", requireAuth, authorize("task:write"), imageUpload.single("image"), validate(taskSchema), createTask);

@@ -24,6 +24,9 @@ import { JWT_AUDIENCE, JWT_ISSUER } from "../config/jwtConfig.js";
 
 process.env.JWT_SECRET = "test_secret_test_secret_test_secret_123";
 process.env.CORS_ORIGINS = "http://localhost:5173";
+delete process.env.MONGO_URI;
+delete process.env.MONGODB_USERNAME;
+delete process.env.MONGODB_PASSWORD;
 const signTestToken = (payload, options = {}) => jwt.sign(payload, process.env.JWT_SECRET, {
   issuer: JWT_ISSUER,
   audience: JWT_AUDIENCE,
@@ -105,6 +108,18 @@ test("health check works", async () => {
   const res = await call("/api/health");
   assert.equal(res.status, 200);
   assert.equal((await res.json()).status, "ok");
+});
+
+test("liveness and readiness health endpoints expose no dependency details", async () => {
+  const live = await call("/api/health/live");
+  assert.equal(live.status, 200);
+  assert.deepEqual(await live.json(), { status: "live" });
+
+  const ready = await call("/api/health/ready");
+  assert.equal(ready.status, 503);
+  const result = await ready.json();
+  assert.equal(result.status, "not_ready");
+  assert.equal(Object.hasOwn(result, "dependencies"), false);
 });
 
 test("security headers are set (helmet)", async () => {
@@ -334,6 +349,7 @@ test("employee sees assigned tasks and can update only task status", async () =>
   const originalTeamDistinct = Team.distinct;
   const originalEmployeeFindOne = Employee.findOne;
   const originalTaskFind = Task.find;
+  const originalTaskCountDocuments = Task.countDocuments;
   const originalTaskFindOne = Task.findOne;
   const originalTaskFindOneAndUpdate = Task.findOneAndUpdate;
   const originalTeamFindById = Team.findById;
@@ -364,11 +380,20 @@ test("employee sees assigned tasks and can update only task status", async () =>
   Employee.findOne = () => ({ select: async () => ({ _id: employeeId }) });
   Task.find = (filter) => ({
     populate() { return this; },
-    sort: async () => {
+    sort(sort) {
       assert.deepEqual(filter.$or, [{ createdBy: "64b000000000000000000001" }, { assignedTo: employeeId }]);
-      return [{ ...task, assignedTo: employee }];
+      assert.equal(sort.dueDate, 1);
+      return this;
     },
+    skip(offset) { assert.equal(offset, 0); return this; },
+    limit(size) { return Promise.resolve(size === 10 ? [{ ...task, assignedTo: employee }] : []); },
   });
+  Task.countDocuments = async (filter) => {
+    assert.deepEqual(filter.status, { $in: ["Pending"] });
+    assert.equal(filter.priority, "Medium");
+    assert.equal(filter.$and[0].$or[0].title.$regex, "report\\.\\*");
+    return 1;
+  };
   Task.findOne = (filter) => {
     assert.deepEqual(filter.teamId, { $in: [teamId] });
     return resolvedQuery(task);
@@ -387,9 +412,14 @@ test("employee sees assigned tasks and can update only task status", async () =>
   };
 
   try {
-    const listResponse = await call("/api/tasks?scope=mine", { headers });
+    const listResponse = await call(
+      "/api/tasks?scope=mine&limit=10&sortBy=dueDate&sortOrder=asc&status=Pending&priority=Medium&search=report.*",
+      { headers }
+    );
     assert.equal(listResponse.status, 200);
-    assert.equal((await listResponse.json()).tasks[0].assignedTo.name, "Arun");
+    const taskList = await listResponse.json();
+    assert.equal(taskList.tasks[0].assignedTo.name, "Arun");
+    assert.deepEqual(taskList.pagination, { page: 1, limit: 10, total: 1, totalPages: 1 });
 
     const updateResponse = await call(`/api/tasks/${taskId}`, {
       method: "PATCH",
@@ -411,9 +441,21 @@ test("employee sees assigned tasks and can update only task status", async () =>
     Team.findById = originalTeamFindById;
     Employee.findOne = originalEmployeeFindOne;
     Task.find = originalTaskFind;
+    Task.countDocuments = originalTaskCountDocuments;
     Task.findOne = originalTaskFindOne;
     Task.findOneAndUpdate = originalTaskFindOneAndUpdate;
   }
+});
+
+test("task list rejects limits over 100", async () => {
+  const response = await call("/api/tasks?limit=101", { headers: authHeaders() });
+  assert.equal(response.status, 400);
+});
+
+test("task list preserves the invalid-scope response", async () => {
+  const response = await call("/api/tasks?scope=invalid", { headers: authHeaders() });
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { message: "Choose a valid task scope" });
 });
 
 test("non-admin users cannot assign an employee when creating a task", async () => {
@@ -1494,6 +1536,7 @@ test("create task rejects bad data (400) when logged in", async () => {
 
 test("task reads and mutations are scoped to the authenticated user", async () => {
   const originalFind = Task.find;
+  const originalCountDocuments = Task.countDocuments;
   const originalFindOne = Task.findOne;
   const originalTeamDistinct = Team.distinct;
   const originalEmployeeFindOne = Employee.findOne;
@@ -1506,9 +1549,12 @@ test("task reads and mutations are scoped to the authenticated user", async () =
     assert.deepEqual(filter.$or, [{ createdBy: userId }]);
     return {
       populate() { return this; },
-      sort: async () => [],
+      sort() { return this; },
+      skip() { return this; },
+      limit: async () => [],
     };
   };
+  Task.countDocuments = async () => 0;
   Task.findOne = async (filter) => {
     assert.deepEqual(filter.teamId, { $in: ["64b000000000000000000008"] });
     return null;
@@ -1540,6 +1586,7 @@ test("task reads and mutations are scoped to the authenticated user", async () =
     assert.equal(inaccessibleTaskResponse.status, 404);
   } finally {
     Task.find = originalFind;
+    Task.countDocuments = originalCountDocuments;
     Task.findOne = originalFindOne;
     Team.distinct = originalTeamDistinct;
     Employee.findOne = originalEmployeeFindOne;

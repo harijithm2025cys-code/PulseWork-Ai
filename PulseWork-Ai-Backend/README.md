@@ -44,7 +44,9 @@ Set values in `.env`:
 
 | Variable | Purpose |
 |---|---|
-| `MONGODB_URI` | Application database (local MongoDB or Atlas) |
+| `NODE_ENV` | Runtime environment (`development`, `test`, or `production`) |
+| `PORT` | API listening port; defaults to `5000` |
+| `MONGODB_URI` | Application database (local MongoDB or Atlas); replaces legacy Mongo settings |
 | `MONGODB_TEST_URI` | Optional isolated test DB; database name must end in `_test` |
 | `JWT_SECRET` | Random secret of at least 32 characters |
 | `BCRYPT_COST` | bcrypt work factor; defaults to 12 and is clamped to at least 10 |
@@ -60,11 +62,16 @@ Set values in `.env`:
 | `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name |
 | `CLOUDINARY_API_KEY` | Cloudinary API key |
 | `CLOUDINARY_API_SECRET` | Cloudinary API secret |
-| `AI_PROVIDER` | Currently `gemini` |
+| `AI_PROVIDER` | `gemini` (default) or `openai` |
 | `GEMINI_API_KEY` | Gemini key, used only by the backend |
 | `GEMINI_MODEL` | Gemini model; defaults to `gemini-2.5-flash` |
+| `OPENAI_API_KEY` | OpenAI key, required when `AI_PROVIDER=openai` |
+| `OPENAI_MODEL` | OpenAI model; defaults to `gpt-4o-mini` |
+| `LOG_LEVEL` | Pino log level; defaults to `info` |
 
 Never put credentials in the frontend or commit `.env`. Gemini was tested with mocked provider responses in the automated tests; no live Gemini request or key-validity check is claimed.
+
+The backend validates environment values at startup. `MONGO_URI`, `MONGODB_USERNAME`, and `MONGODB_PASSWORD` are rejected; place any MongoDB credentials in `MONGODB_URI`. Cloudinary variables must be configured together. Resend's API key and sender must also be configured together.
 
 ## Start the apps
 
@@ -215,6 +222,42 @@ The API tests use model/provider mocks and do not write to MongoDB. The connecti
 npm --prefix ../PulseWork-Ai-Frontend run lint
 npm --prefix ../PulseWork-Ai-Frontend run build
 ```
+
+Task listing supports `page` (1-based), `limit` (1–100, default 50), `sortBy`, `sortOrder`, `search`, `status`, `priority`, `assignedTo`, `teamId`, and `projectId`. The existing `{ tasks }` response remains, with additive `pagination: { page, limit, total, totalPages }` metadata. Search is applied only after the caller's existing team and visibility scope.
+
+## Deployment with Docker Compose
+
+The Compose stack runs a single-node MongoDB replica set (required for transactions), Redis, the API, and the static frontend. From the repository root, copy `PulseWork-Ai-Backend/.env.example` to `.env`, set a fresh `JWT_SECRET` and any enabled provider credentials, then run:
+
+```bash
+docker compose up --build -d
+docker compose ps
+```
+
+The frontend is served at `http://localhost:8080`; the API listens on port `5000`. Set `CORS_ORIGINS` and `APP_URL` to the public frontend origin before deployment. `TRUST_PROXY` should match only the trusted reverse-proxy topology. MongoDB data and Redis persistence use named volumes; back up MongoDB independently before upgrades or migrations. Cloudinary and email remain optional, but incomplete credential groups fail startup. Do not expose MongoDB or Redis ports publicly.
+
+This deployment targets one API instance. Before scaling horizontally, move the cron scheduler to a distributed queue such as BullMQ and configure a Socket.IO Redis adapter; the rate-limit store already supports shared Redis.
+
+### Architecture
+
+```mermaid
+flowchart LR
+  Browser[React 19 / Vite] -->|HTTPS REST + Socket.IO| API[Express 5 API]
+  API --> DB[(MongoDB / Mongoose)]
+  API --> Redis[(Redis: shared rate limits)]
+  API --> Jobs[node-cron: due alerts and digest]
+  API --> AI[Gemini or OpenAI]
+  API --> Mail[Resend]
+  API --> Media[Cloudinary]
+```
+
+### Secret rotation runbook
+
+1. Create a replacement secret in the provider or secret manager; never paste credentials into source control, tickets, or chat.
+2. Update the deployment secret store and roll the API. Confirm `/api/health/ready`, authentication, mail, media, and AI integrations as applicable.
+3. Rotate `JWT_SECRET` during a planned rollout: all existing access tokens become invalid. Refresh sessions can mint new access tokens after restart; if compromise is suspected, also revoke refresh-token families in the database using the approved incident procedure.
+4. For a provider-key compromise, revoke the old key at that provider, deploy the replacement, and confirm the integration before closing the incident.
+5. Record the rotation time and owner without recording the secret value. Keep backups encrypted and restrict access.
 
 ## Repository layout
 

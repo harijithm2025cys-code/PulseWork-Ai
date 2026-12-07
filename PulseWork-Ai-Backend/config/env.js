@@ -1,0 +1,114 @@
+import { isIP } from "node:net";
+import { z } from "zod";
+
+const mongoUri = z.string().trim().min(1).refine(
+  (value) => /^mongodb(?:\+srv)?:\/\//.test(value),
+  "must be a mongodb:// or mongodb+srv:// URI"
+);
+const optionalNonEmpty = z.string().trim().min(1).optional();
+const trustProxy = z.string().trim().default("0").refine((value) => {
+  if (/^(?:true|false|\d+)$/.test(value)) return true;
+  return value.split(",").every((entry) => {
+    const normalized = entry.trim();
+    if (["loopback", "linklocal", "uniquelocal"].includes(normalized)) return true;
+    const [address, prefix, ...extra] = normalized.split("/");
+    const version = isIP(address);
+    if (!version || extra.length) return false;
+    if (prefix === undefined) return true;
+    const bits = Number(prefix);
+    return /^\d+$/.test(prefix) && bits <= (version === 4 ? 32 : 128);
+  });
+}, "must be a boolean, hop count, proxy keyword, IP address, or CIDR range");
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(5000),
+  MONGODB_URI: mongoUri.optional(),
+  MONGODB_TEST_URI: mongoUri.optional(),
+  JWT_SECRET: z.string().min(32).refine(
+    (value) => value !== "replace-with-a-random-secret-at-least-32-characters",
+    "must be replaced with a unique random value"
+  ).optional(),
+  BCRYPT_COST: z.coerce.number().int().min(10).max(31).default(12),
+  CORS_ORIGINS: optionalNonEmpty,
+  CLIENT_URL: optionalNonEmpty,
+  CLOUDINARY_CLOUD_NAME: optionalNonEmpty,
+  CLOUDINARY_API_KEY: optionalNonEmpty,
+  CLOUDINARY_API_SECRET: optionalNonEmpty,
+  GEMINI_API_KEY: optionalNonEmpty,
+  GEMINI_MODEL: z.string().trim().min(1).default("gemini-2.5-flash"),
+  OPENAI_API_KEY: optionalNonEmpty,
+  OPENAI_MODEL: z.string().trim().min(1).default("gpt-4o-mini"),
+  AI_PROVIDER: z.enum(["gemini", "openai"]).default("gemini"),
+  AI_DAILY_QUOTA: z.coerce.number().int().min(1).max(100_000).default(50),
+  RESEND_API_KEY: optionalNonEmpty,
+  EMAIL_FROM: optionalNonEmpty,
+  APP_URL: z.string().url().default("http://localhost:5173"),
+  AUTH_COOKIE_SAME_SITE: z.enum(["lax", "strict", "none"]).default("lax"),
+  AUTH_COOKIE_SECURE: z.enum(["true", "false"]).default("false"),
+  TRUST_PROXY: trustProxy,
+  REDIS_URL: z.string().url().refine(
+    (value) => value.startsWith("redis://") || value.startsWith("rediss://"),
+    "must use redis:// or rediss://"
+  ).optional(),
+  LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
+}).superRefine((value, context) => {
+  const cloudinaryValues = [
+    value.CLOUDINARY_CLOUD_NAME,
+    value.CLOUDINARY_API_KEY,
+    value.CLOUDINARY_API_SECRET,
+  ];
+  if (cloudinaryValues.some(Boolean) && !cloudinaryValues.every(Boolean)) {
+    context.addIssue({
+      code: "custom",
+      path: ["CLOUDINARY_CLOUD_NAME"],
+      message: "configure all three Cloudinary variables or leave all three unset",
+    });
+  }
+  if (Boolean(value.RESEND_API_KEY) !== Boolean(value.EMAIL_FROM)) {
+    context.addIssue({
+      code: "custom",
+      path: ["RESEND_API_KEY"],
+      message: "RESEND_API_KEY and EMAIL_FROM must be configured together",
+    });
+  }
+  const origins = (value.CORS_ORIGINS || value.CLIENT_URL || "").split(",").map((item) => item.trim()).filter(Boolean);
+  for (const origin of origins) {
+    try {
+      const url = new URL(origin);
+      if (!["http:", "https:"].includes(url.protocol) || url.origin !== origin) throw new Error();
+    } catch {
+      context.addIssue({
+        code: "custom",
+        path: ["CORS_ORIGINS"],
+        message: `contains an invalid origin: ${origin}`,
+      });
+    }
+  }
+});
+
+export function validateEnv(source = process.env, { requireRuntime = false } = {}) {
+  const parsed = envSchema.safeParse(source);
+  const issues = parsed.success ? [] : [...parsed.error.issues];
+  for (const legacyName of ["MONGO_URI", "MONGODB_USERNAME", "MONGODB_PASSWORD"]) {
+    if (source[legacyName] !== undefined) {
+      issues.push({
+        path: [legacyName],
+        message: "is no longer supported; put credentials directly in MONGODB_URI",
+      });
+    }
+  }
+  if (issues.length) {
+    const details = issues
+      .map((issue) => `- ${issue.path.join(".") || "environment"}: ${issue.message}`)
+      .join("\n");
+    throw new Error(`Invalid environment configuration:\n${details}`);
+  }
+  if (requireRuntime) {
+    const missing = ["MONGODB_URI", "JWT_SECRET"].filter((key) => !parsed.data[key]);
+    if (missing.length) {
+      throw new Error(`Invalid environment configuration:\n- ${missing.join(", ")} must be set`);
+    }
+  }
+  return parsed.data;
+}

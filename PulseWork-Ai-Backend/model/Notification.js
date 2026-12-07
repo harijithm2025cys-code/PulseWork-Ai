@@ -33,6 +33,7 @@ notificationSchema.index(
   { unique: true, name: "notification_event_dedupe" }
 );
 notificationSchema.index({ userId: 1, readAt: 1, createdAt: -1 }, { name: "notification_user_unread" });
+notificationSchema.index({ createdAt: 1 }, { expireAfterSeconds: 90 * 24 * 60 * 60, name: "notification_retention_90d" });
 notificationSchema.set("toJSON", {
   transform: (_doc, ret) => {
     ret.id = ret._id;
