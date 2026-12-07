@@ -24,7 +24,8 @@ export async function authenticateAccessToken(token, request) {
     !mongoose.isValidObjectId(payload.sub) ||
     !["user", "admin"].includes(payload.role) ||
     typeof payload.exp !== "number" ||
-    !Number.isFinite(payload.exp)
+    !Number.isFinite(payload.exp) ||
+    (payload.familyId !== undefined && typeof payload.familyId !== "string")
   ) {
     return null;
   }
@@ -41,10 +42,11 @@ export async function authenticateAccessToken(token, request) {
   }
   if (revoked) return null;
 
-  const user = await User.findById(payload.sub).select("role isActive");
+  const user = await User.findById(payload.sub).select("role isActive emailVerified");
   if (!user || user.isActive === false || !["user", "admin"].includes(user.role)) return null;
+  if (user.emailVerified === false) return null;
   return {
     user: { id: String(user._id || user.id), role: user.role },
-    auth: { tokenHash, expiresAt },
+    auth: { tokenHash, expiresAt, familyId: payload.familyId },
   };
 }
