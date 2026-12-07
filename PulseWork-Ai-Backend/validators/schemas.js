@@ -10,7 +10,9 @@ export const registerSchema = z.object({
     .string({ error: "Enter a password" })
     .min(8, { error: "Use at least 8 characters" })
     .regex(/[A-Z]/, { error: "Add at least one capital letter" })
+    .regex(/[a-z]/, { error: "Add at least one lowercase letter" })
     .regex(/[0-9]/, { error: "Add at least one number" })
+    .regex(/[^A-Za-z0-9]/, { error: "Add at least one special character" })
     .refine((password) => Buffer.byteLength(password, "utf8") <= 72, { error: "Password must be 72 bytes or fewer" }),
 });
 
@@ -68,7 +70,7 @@ const objectId = z.string().regex(/^[a-f\d]{24}$/i, { error: "Choose a valid rec
 export const taskSchema = z.object({
   title: z.string({ error: "Enter a title" }).trim().min(3, { error: "Title must be at least 3 characters" }).max(120),
   description: z.string({ error: "Enter a description" }).trim().min(10, { error: "Describe the task in at least 10 characters" }).max(1000),
-  assignedTo: objectId,
+  assignedTo: objectId.nullable().optional(),
   priority: z.enum(["Low", "Medium", "High"], { error: "Choose a priority" }).default("Medium"),
   dueDate: validDate,
 });

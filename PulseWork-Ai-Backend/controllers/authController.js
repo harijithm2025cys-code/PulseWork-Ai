@@ -5,6 +5,7 @@ import User from "../model/User.js";
 import { deleteCloudinaryAsset, uploadToCloudinary } from "../services/cloudinaryStorage.js";
 import { logSecurityEvent } from "../services/securityLog.js";
 import { revokeAccessToken } from "../services/tokenRevocation.js";
+import { JWT_AUDIENCE, JWT_ISSUER } from "../config/jwtConfig.js";
 
 const configuredBcryptCost = Number.parseInt(process.env.BCRYPT_COST || "12", 10);
 const BCRYPT_COST = Number.isFinite(configuredBcryptCost)
@@ -14,7 +15,13 @@ const BCRYPT_COST = Number.isFinite(configuredBcryptCost)
 const createAccessToken = (user) => jwt.sign(
   { sub: String(user.id), role: user.role },
   process.env.JWT_SECRET,
-  { algorithm: "HS256", expiresIn: "15m", jwtid: randomUUID() }
+  {
+    algorithm: "HS256",
+    expiresIn: "15m",
+    jwtid: randomUUID(),
+    issuer: JWT_ISSUER,
+    audience: JWT_AUDIENCE,
+  }
 );
 
 // A fake hash so a wrong email takes as long as a wrong password (stops email guessing)

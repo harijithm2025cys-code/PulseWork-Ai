@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import User from "../model/User.js";
 import { logSecurityEvent } from "../services/securityLog.js";
 import { hashAccessToken, isAccessTokenRevoked } from "../services/tokenRevocation.js";
+import { JWT_AUDIENCE, JWT_ISSUER } from "../config/jwtConfig.js";
 
 const unauthorized = (req, res) => {
   logSecurityEvent("unauthorized", req);
@@ -20,7 +21,11 @@ export default async function requireAuth(req, res, next) {
   let payload;
   let expiresAt;
   try {
-    payload = jwt.verify(match[1], process.env.JWT_SECRET, { algorithms: ["HS256"] });
+    payload = jwt.verify(match[1], process.env.JWT_SECRET, {
+      algorithms: ["HS256"],
+      issuer: JWT_ISSUER,
+      audience: JWT_AUDIENCE,
+    });
     if (
       typeof payload !== "object"
       || typeof payload.sub !== "string"
