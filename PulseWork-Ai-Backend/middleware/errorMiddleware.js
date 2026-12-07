@@ -16,5 +16,7 @@ export const errorHandler = (err, req, res, _next) => {
 
   if (status === 403) logSecurityEvent("forbidden", req);
   if (status === 500) { console.error(err); message = "Server error"; } // don't leak details
-  res.status(status).json({ message });
+  const body = { message };
+  if (err.code === "verification_email_delivery_failed") body.code = err.code;
+  res.status(status).json(body);
 };

@@ -13,6 +13,9 @@ function Teams() {
   const [reviewEnabled, setReviewEnabled] = useState(false);
   const [newMemberId, setNewMemberId] = useState("");
   const [newMemberRole, setNewMemberRole] = useState("member");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("member");
+  const [inviteMessage, setInviteMessage] = useState("");
   const [error, setError] = useState("");
 
   const selectedTeam = teams.find((team) => team.id === selectedId);
@@ -116,6 +119,23 @@ function Teams() {
     setNewMemberId("");
   };
 
+  const inviteMember = async (event) => {
+    event.preventDefault();
+    if (!selectedTeam || !inviteEmail) return;
+    setError("");
+    setInviteMessage("");
+    try {
+      const response = await apiRequest(`/teams/${selectedTeam.id}/invitations`, {
+        method: "POST",
+        body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
+      });
+      setInviteMessage(response.message);
+      setInviteEmail("");
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  };
+
   return (
     <DashboardLayout title="Teams" subtitle="Manage team membership, roles and workflow settings.">
       {error && <p role="alert" className="mb-4 rounded-xl bg-red-500/10 p-3 text-sm text-red-300">{error}</p>}
@@ -198,6 +218,20 @@ function Teams() {
                 );
               })}
             </ul>
+            {canManageSelected && (
+              <form onSubmit={inviteMember} className="mt-5 flex flex-wrap gap-3 border-t border-mist/10 pt-5">
+                <input aria-label="Invite by email" type="email" value={inviteEmail}
+                  onChange={(event) => setInviteEmail(event.target.value)} required placeholder="teammate@example.com"
+                  className={`${fieldClass} min-w-56 flex-1`} />
+                <select aria-label="Invitation role" value={inviteRole}
+                  onChange={(event) => setInviteRole(event.target.value)} className={`${fieldClass} w-36`}>
+                  <option value="member">Member</option>
+                  <option value="manager">Manager</option>
+                </select>
+                <button type="submit" className={`${btn.base} ${btn.primary}`}>Invite by email</button>
+                {inviteMessage && <p role="status" className="w-full text-sm text-mist/70">{inviteMessage}</p>}
+              </form>
+            )}
             {isAdmin && (
               <form onSubmit={addMember} className="mt-5 flex flex-wrap gap-3 border-t border-mist/10 pt-5">
                 <select aria-label="Select member" value={newMemberId} onChange={(event) => setNewMemberId(event.target.value)} required className={`${fieldClass} min-w-56 flex-1`}>

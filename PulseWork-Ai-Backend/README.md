@@ -12,7 +12,8 @@ PulseWork AI is a project and workforce task manager with JWT bearer authenticat
 
 ## Features
 
-- Bearer-token login/register/logout, role checks, and immediate account disable/role-change enforcement.
+- 15-minute bearer access tokens with rotating, seven-day refresh sessions, reuse detection, logout revocation, and immediate account disable/role-change enforcement.
+- Email verification at registration, single-use 30-minute password resets, and seven-day team invitations with hashed tokens.
 - New accounts require a password of at least 8 characters with uppercase and lowercase letters, a number, and a special character.
 - Roles remain `user` and `admin`; new registrations are `user`.
 - Registration links an existing employee by email or creates an inactive, pending employee record for review. Active linked employees are assignable without a second manual linking step.
@@ -25,6 +26,8 @@ PulseWork AI is a project and workforce task manager with JWT bearer authenticat
 - In-app notifications cover assignment, unassignment, completion, reopening, comment mentions, due-soon and overdue events. Idempotent scheduled jobs scan due dates every five minutes and produce a daily digest.
 - Socket.IO authenticates access tokens and emits task, notification, and comment events only to task viewers. The frontend refetches after reconnects and optimistically updates status with rollback on errors.
 - The scheduler currently uses `node-cron` for a single API instance. Before running multiple API replicas, move scheduled work to BullMQ/Redis and configure a Socket.IO Redis adapter.
+- Auth mail is sent through Resend; password reset, email verification, and invitation tokens are stored only as SHA-256 hashes.
+- AI operations have a per-user daily quota and usage log. API rate limits use Redis when `REDIS_URL` is configured, and the in-memory store otherwise.
 - Team and project insights report workload, overdue tasks, completion rate and on-time rate.
 - AI task-description drafting and structured project/syllabus planning are optional. Plans are drafts until reviewed and saved.
 
@@ -46,6 +49,14 @@ Set values in `.env`:
 | `JWT_SECRET` | Random secret of at least 32 characters |
 | `BCRYPT_COST` | bcrypt work factor; defaults to 12 and is clamped to at least 10 |
 | `CORS_ORIGINS` | Comma-separated allowed frontend origins |
+| `APP_URL` | Frontend origin used to build verification, reset, and invitation links |
+| `RESEND_API_KEY` | Resend API key used by the backend for auth and invitation email |
+| `EMAIL_FROM` | Verified sender address for Resend |
+| `AUTH_COOKIE_SAME_SITE` | Refresh-cookie SameSite policy (`lax`, `strict`, or `none`; default `lax`) |
+| `AUTH_COOKIE_SECURE` | Force Secure refresh cookies; production always enables Secure |
+| `TRUST_PROXY` | Express proxy trust setting, such as `1` or `loopback`; set only for trusted proxies |
+| `REDIS_URL` | Optional Redis URL for shared rate-limit storage |
+| `AI_DAILY_QUOTA` | Maximum valid AI operations per user per UTC day; defaults to `50` |
 | `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name |
 | `CLOUDINARY_API_KEY` | Cloudinary API key |
 | `CLOUDINARY_API_SECRET` | Cloudinary API secret |
@@ -78,6 +89,10 @@ Set `VITE_API_URL` only when the backend is not at `http://<frontend-host>:5000/
 MongoDB collections used by the application:
 
 - `users`: login identity, role, active/disabled state
+- `refreshtokens`: hashed rotating refresh tokens, family revocation and expiry
+- `onetimeauthtokens`: hashed, expiring email-verification and password-reset tokens
+- `teaminvitations`: hashed, expiring team invitations
+- `aidailyusages` and `aiusagelogs`: UTC-day quota counters and per-request outcome records
 - `employees`: workforce profile and optional `userId` link
 - `teams`: explicit team roles and workflow/timezone settings
 - `projects`: project metadata, team, creator and target date
@@ -109,9 +124,11 @@ For unresolved assignments, link the employee to the correct account in Employee
 
 ## API overview
 
-Registration and login return `{ "user": ..., "token": "..." }`. The signed HS256 access token is restricted to this API and client by issuer and audience claims, and expires after 15 minutes. Existing tokens issued without these claims will require users to sign in again after deployment. Send tokens on protected requests as `Authorization: Bearer <token>`; the API does not authenticate from cookies. No CSRF token is needed because authentication is not cookie-based. The browser frontend stores the token in local storage, which is accessible to JavaScript; use HTTPS in production and protect the app against XSS.
+Registration and login retain the `{ "user": ..., "token": "..." }` response shape. Registration also emails a verification link; unverified accounts cannot use access tokens or log in. The signed HS256 access token is restricted to this API and client by issuer and audience claims, and expires after 15 minutes. Protected routes continue to authenticate only `Authorization: Bearer <token>`; they do not accept cookie authentication.
 
-The backend checks the user’s current database role and active status on each request, so role changes and account disabling take effect immediately. Logout revokes the presented access token by storing its SHA-256 fingerprint and expiration in MongoDB; revoked tokens are rejected by the shared authentication middleware. MongoDB’s TTL index automatically removes expired revocation records. Separate logins receive unique token IDs, so revoking one session does not revoke another.
+Login and accepted invitations also set an opaque seven-day refresh token in an HttpOnly cookie. The raw refresh token is never returned in JSON; MongoDB stores its SHA-256 hash. `POST /api/auth/refresh` rotates the token and returns the same `{ user, token }` session shape. Refresh requires the matching `pulsework_csrf` cookie and `X-CSRF-Token` header. Reuse of a rotated token revokes its whole token family. Logout revokes the bearer token and its refresh family. Separate logins receive unique families.
+
+The backend checks current database role, active state, email verification, and token version on every access-token request. Password reset increments the token version and revokes refresh sessions. Use HTTPS in production; protect the frontend against XSS because its short-lived access token remains in local storage. For cross-site frontend/API deployments configure `AUTH_COOKIE_SAME_SITE=none`, `AUTH_COOKIE_SECURE=true`, and exact credentialed `CORS_ORIGINS`.
 
 ### Postman authentication demo
 
@@ -120,11 +137,15 @@ The backend checks the user’s current database role and active status on each 
 3. For each protected request, open **Authorization**, choose **Bearer Token**, and paste the token. For example, `GET {{baseUrl}}/auth/me` should return **200**.
 4. Send `POST {{baseUrl}}/auth/logout` with the same Bearer Token; expect **200**. Reuse that token on `GET {{baseUrl}}/auth/me` or another protected route; expect **401**. A new login issues a new token. Use a regular user token for `GET {{baseUrl}}/admin/users`: expect **403**. With an admin token, expect **200**.
 
-Set `baseUrl` to `http://localhost:5000/api`. Do not add a `Cookie` header or `x-csrf-token`.
+Set `baseUrl` to `http://localhost:5000/api`. For protected routes send the bearer token; only the refresh endpoint uses cookies and its double-submit CSRF header.
 
 | Method and path | Purpose |
 |---|---|
 | `POST /api/auth/register`, `POST /api/auth/login` | Register or sign in |
+| `POST /api/auth/refresh` | Rotate refresh token (requires CSRF header and cookies) |
+| `POST /api/auth/verify-email`, `POST /api/auth/verify-email/resend` | Verify or resend verification |
+| `POST /api/auth/forgot-password`, `POST /api/auth/reset-password` | Request or consume a single-use password reset |
+| `POST /api/auth/invitations/accept`, `POST /api/auth/invitations/accept-existing` | Accept an invitation with a new or existing account |
 | `POST /api/auth/logout`, `GET /api/auth/me` | End session or get current user |
 | `PUT /api/auth/profile-photo` | Update profile image |
 | `GET /api/tasks?scope=mine\|created\|assigned\|team` | List tasks within user/team access; `team` is manager-only |
@@ -134,7 +155,8 @@ Set `baseUrl` to `http://localhost:5000/api`. Do not add a `Cookie` header or `x
 | `GET /api/tasks/:id/comments`, `POST /api/tasks/:id/comments` | List or create comments; mentions must already be authorized task viewers |
 | `GET /api/teams`, `GET /api/teams/:id` | List or view teams the caller belongs to |
 | `POST /api/teams`, `PATCH /api/teams/:id` | Create a team or update its timezone and review setting |
-| `POST /api/teams/:id/members`, `DELETE /api/teams/:id/members/:userId` | Admin-managed team membership |
+| `POST /api/teams/:id/members`, `DELETE /api/teams/:id/members/:userId` | Add or remove active users (admin-managed) |
+| `POST /api/teams/:id/invitations` | Invite a user by email with a team role |
 | `GET /api/teams/:id/insights` | Manager-only team workload and completion insights |
 | `POST /api/teams/assignee-suggestions` | Return deterministic workload ranking with AI-written explanations |
 | `GET /api/projects`, `POST /api/projects` | List or create team projects |

@@ -5,6 +5,10 @@ import { getSession } from "./data/api";
 const Landing = lazy(() => import("./pages/Landing"));
 const Login = lazy(() => import("./pages/Login"));
 const Register = lazy(() => import("./pages/Register"));
+const VerifyEmail = lazy(() => import("./pages/VerifyEmail"));
+const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
+const ResetPassword = lazy(() => import("./pages/ResetPassword"));
+const AcceptInvitation = lazy(() => import("./pages/AcceptInvitation"));
 const TaskForm = lazy(() => import("./pages/TaskForm"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const AdminUsers = lazy(() => import("./pages/AdminUsers"));
@@ -40,6 +44,10 @@ function App() {
           <Route path="/" element={<Landing />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route path="/verify-email" element={<VerifyEmail />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/accept-invite" element={<AcceptInvitation />} />
           <Route path="/tasks" element={<ProtectedPage><TaskForm /></ProtectedPage>} />
           <Route path="/tasks/:taskId/edit" element={<ProtectedPage><TaskForm /></ProtectedPage>} />
           <Route path="/dashboard" element={<ProtectedPage><Dashboard /></ProtectedPage>} />

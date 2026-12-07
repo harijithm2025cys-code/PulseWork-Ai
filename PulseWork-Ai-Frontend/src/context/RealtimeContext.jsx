@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { io } from "socket.io-client";
-import { apiRequest, getSession, getSocketUrl } from "@/data/api";
+import { apiRequest, getSession, getSocketUrl, refreshSession } from "@/data/api";
 import { RealtimeContext } from "@/context/realtimeContext";
 
 export function RealtimeProvider({ children }) {
@@ -42,6 +42,7 @@ export function RealtimeProvider({ children }) {
       autoConnect: false,
       reconnection: true,
     });
+    let refreshingSocket = false;
     instance.on("connect", () => {
       setSocketState({ token: sessionToken, socket: instance });
       setConnectionVersion((current) => current + 1);
@@ -54,6 +55,23 @@ export function RealtimeProvider({ children }) {
       if (notification.type === "task_assigned") {
         setToast(notification.message);
         window.setTimeout(() => setToast(""), 5000);
+      }
+    });
+    instance.on("connect_error", async (error) => {
+      if (error.data?.status !== 401 || refreshingSocket) return;
+      refreshingSocket = true;
+      try {
+        const token = await refreshSession();
+        if (token) {
+          instance.auth = { token };
+          instance.connect();
+        } else {
+          window.dispatchEvent(new Event("pulsework:session-expired"));
+        }
+      } catch (refreshError) {
+        console.error("Could not refresh the socket session:", refreshError.message);
+      } finally {
+        refreshingSocket = false;
       }
     });
     instance.connect();

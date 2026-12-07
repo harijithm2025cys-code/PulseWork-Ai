@@ -24,6 +24,27 @@ export const loginSchema = z.object({
     .refine((password) => Buffer.byteLength(password, "utf8") <= 72, { error: "Password must be 72 bytes or fewer" }),
 });
 
+const passwordSchema = z.string()
+  .min(8, { error: "Use at least 8 characters" })
+  .regex(/[A-Z]/, { error: "Add at least one capital letter" })
+  .regex(/[a-z]/, { error: "Add at least one lowercase letter" })
+  .regex(/[0-9]/, { error: "Add at least one number" })
+  .regex(/[^A-Za-z0-9]/, { error: "Add at least one special character" })
+  .refine((password) => Buffer.byteLength(password, "utf8") <= 72, { error: "Password must be 72 bytes or fewer" });
+
+export const emailOnlySchema = z.object({ email });
+export const oneTimeTokenSchema = z.object({ token: z.string().min(20).max(200) });
+export const resetPasswordSchema = oneTimeTokenSchema.extend({ password: passwordSchema });
+export const acceptInvitationSchema = oneTimeTokenSchema.extend({
+  name: z.string().trim().min(2).max(80),
+  password: passwordSchema,
+});
+export const invitationAcceptSchema = oneTimeTokenSchema;
+export const teamInvitationSchema = z.object({
+  email,
+  role: z.enum(["manager", "member"]).default("member"),
+});
+
 export const taskDescriptionSchema = z.object({
   title: z.string({ error: "Enter a task title" }).trim().min(3, { error: "Title must be at least 3 characters" }).max(120),
   context: z.string().trim().max(1000, { error: "Notes must be 1000 characters or fewer" }).optional(),

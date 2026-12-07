@@ -12,8 +12,14 @@ import File from "../model/File.js";
 import Notification from "../model/Notification.js";
 import ActivityLog from "../model/ActivityLog.js";
 import RevokedToken from "../model/RevokedToken.js";
+import RefreshToken from "../model/RefreshToken.js";
+import OneTimeAuthToken from "../model/OneTimeAuthToken.js";
+import AIDailyUsage from "../model/AIDailyUsage.js";
+import AIUsageLog from "../model/AIUsageLog.js";
+import TeamInvitation from "../model/TeamInvitation.js";
 import { registerSchema } from "../validators/schemas.js";
 import { hashAccessToken } from "../services/tokenRevocation.js";
+import { rotateRefreshToken } from "../services/refreshTokens.js";
 import { JWT_AUDIENCE, JWT_ISSUER } from "../config/jwtConfig.js";
 
 process.env.JWT_SECRET = "test_secret_test_secret_test_secret_123";
@@ -41,6 +47,9 @@ const originalRevokedTokenUpdateOne = RevokedToken.updateOne;
 const originalStartSession = mongoose.startSession;
 const originalActivityLogCreate = ActivityLog.create;
 const originalNotificationUpdateOne = Notification.updateOne;
+const originalDailyUsageFindOneAndUpdate = AIDailyUsage.findOneAndUpdate;
+const originalDailyUsageUpdateOne = AIDailyUsage.updateOne;
+const originalAIUsageLogCreate = AIUsageLog.create;
 before(async () => {
   const session = {
     withTransaction: async (callback) => callback(session),
@@ -49,6 +58,10 @@ before(async () => {
   mongoose.startSession = async () => session;
   ActivityLog.create = async (documents) => documents;
   Notification.updateOne = async () => ({ acknowledged: true });
+  let aiUsageCount = 0;
+  AIDailyUsage.findOneAndUpdate = async () => ({ _id: "ai-daily", count: ++aiUsageCount });
+  AIDailyUsage.updateOne = async () => ({ acknowledged: true });
+  AIUsageLog.create = async () => ({});
   RevokedToken.exists = async () => null;
   RevokedToken.updateOne = async () => ({ acknowledged: true });
   User.findById = (id) => ({
@@ -68,6 +81,9 @@ after(async () => {
   mongoose.startSession = originalStartSession;
   ActivityLog.create = originalActivityLogCreate;
   Notification.updateOne = originalNotificationUpdateOne;
+  AIDailyUsage.findOneAndUpdate = originalDailyUsageFindOneAndUpdate;
+  AIDailyUsage.updateOne = originalDailyUsageUpdateOne;
+  AIUsageLog.create = originalAIUsageLogCreate;
   User.findById = originalUserFindById;
   RevokedToken.exists = originalRevokedTokenExists;
   RevokedToken.updateOne = originalRevokedTokenUpdateOne;
@@ -758,17 +774,33 @@ test("register rejects passwords exceeding 72 UTF-8 bytes", async () => {
   assert.equal(body.errors.password, "Password must be 72 bytes or fewer");
 });
 
-test("register returns a bearer token without setting cookies", async () => {
+test("register preserves its response shape and sends email verification", async () => {
   const originalCreate = User.create;
   const originalEmployeeFindOne = Employee.findOne;
   const originalEmployeeCreate = Employee.create;
+  const originalAuthTokenCreate = OneTimeAuthToken.create;
+  const originalFetch = globalThis.fetch;
+  const originalResendKey = process.env.RESEND_API_KEY;
+  const originalEmailFrom = process.env.EMAIL_FROM;
   let createdEmployee;
+  process.env.RESEND_API_KEY = "test-resend-key";
+  process.env.EMAIL_FROM = "PulseWork <no-reply@example.com>";
+  let verificationRecord;
+  let sentEmail;
+  globalThis.fetch = async (input, options) => {
+    if (String(input) === "https://api.resend.com/emails") {
+      sentEmail = { url: String(input), options };
+      return new Response(null, { status: 200 });
+    }
+    return originalFetch(input, options);
+  };
   User.create = async (data) => ({
     id: "64b000000000000000000003",
     _id: "64b000000000000000000003",
     role: "user",
     name: data.name,
     email: data.email,
+    emailVerified: false,
     toJSON() {
       return { id: this.id, role: this.role, name: this.name, email: this.email };
     },
@@ -777,6 +809,10 @@ test("register returns a bearer token without setting cookies", async () => {
   Employee.create = async (data) => {
     createdEmployee = data;
     return data;
+  };
+  OneTimeAuthToken.create = async (documents) => {
+    verificationRecord = documents[0];
+    return documents;
   };
 
   try {
@@ -794,6 +830,9 @@ test("register returns a bearer token without setting cookies", async () => {
     });
     assert.equal(payload.sub, "64b000000000000000000003");
     assert.deepEqual(response.headers.getSetCookie(), []);
+    assert.equal(verificationRecord.purpose, "email_verification");
+    assert.equal(sentEmail.url, "https://api.resend.com/emails");
+    assert.match(JSON.parse(sentEmail.options.body).text, /verify-email\?token=/);
     assert.equal(createdEmployee.status, "inactive");
     assert.equal(createdEmployee.onboardingStatus, "pending");
     assert.equal(String(createdEmployee.userId), "64b000000000000000000003");
@@ -801,6 +840,12 @@ test("register returns a bearer token without setting cookies", async () => {
     User.create = originalCreate;
     Employee.findOne = originalEmployeeFindOne;
     Employee.create = originalEmployeeCreate;
+    OneTimeAuthToken.create = originalAuthTokenCreate;
+    globalThis.fetch = originalFetch;
+    if (originalResendKey === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = originalResendKey;
+    if (originalEmailFrom === undefined) delete process.env.EMAIL_FROM;
+    else process.env.EMAIL_FROM = originalEmailFrom;
   }
 });
 
@@ -808,6 +853,15 @@ test("registration links an existing employee with the same email", async () => 
   const originalUserCreate = User.create;
   const originalEmployeeFindOne = Employee.findOne;
   const originalEmployeeCreate = Employee.create;
+  const originalAuthTokenCreate = OneTimeAuthToken.create;
+  const originalFetch = globalThis.fetch;
+  const originalResendKey = process.env.RESEND_API_KEY;
+  const originalEmailFrom = process.env.EMAIL_FROM;
+  process.env.RESEND_API_KEY = "test-resend-key";
+  process.env.EMAIL_FROM = "PulseWork <no-reply@example.com>";
+  globalThis.fetch = async (input, options) => String(input) === "https://api.resend.com/emails"
+    ? new Response(null, { status: 200 })
+    : originalFetch(input, options);
   const linkedUserId = "64b000000000000000000016";
   let savedEmployee;
   const employee = {
@@ -825,6 +879,7 @@ test("registration links an existing employee with the same email", async () => 
   Employee.create = async () => {
     throw new Error("An existing matching employee should be linked, not duplicated");
   };
+  OneTimeAuthToken.create = async () => [{}];
 
   try {
     const response = await call("/api/auth/register", json({
@@ -839,6 +894,12 @@ test("registration links an existing employee with the same email", async () => 
     User.create = originalUserCreate;
     Employee.findOne = originalEmployeeFindOne;
     Employee.create = originalEmployeeCreate;
+    OneTimeAuthToken.create = originalAuthTokenCreate;
+    globalThis.fetch = originalFetch;
+    if (originalResendKey === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = originalResendKey;
+    if (originalEmailFrom === undefined) delete process.env.EMAIL_FROM;
+    else process.env.EMAIL_FROM = originalEmailFrom;
   }
 });
 
@@ -851,6 +912,8 @@ test("logout revokes only its token across protected endpoints", async () => {
   const originalFindOne = User.findOne;
   const originalExists = RevokedToken.exists;
   const originalUpdateOne = RevokedToken.updateOne;
+  const originalRefreshCreate = RefreshToken.create;
+  const originalRefreshUpdateMany = RefreshToken.updateMany;
   const mockUser = {
     id: "64b000000000000000000002",
     role: "user",
@@ -860,6 +923,8 @@ test("logout revokes only its token across protected endpoints", async () => {
   };
   const revoked = new Map();
   User.findOne = () => ({ select: async () => mockUser });
+  RefreshToken.create = async () => ({});
+  RefreshToken.updateMany = async () => ({ acknowledged: true });
   RevokedToken.exists = async ({ tokenHash }) => revoked.has(tokenHash) ? { tokenHash } : null;
   RevokedToken.updateOne = async (filter, update, options) => {
     assert.equal(options.upsert, true);
@@ -878,7 +943,11 @@ test("logout revokes only its token across protected endpoints", async () => {
     });
     assert.equal(loginPayload.sub, mockUser.id);
     assert.ok(loginPayload.jti);
-    assert.deepEqual(loginResponse.headers.getSetCookie(), []);
+    const loginCookies = loginResponse.headers.getSetCookie();
+    assert.equal(loginCookies.length, 2);
+    assert.match(loginCookies[0], /HttpOnly/i);
+    assert.match(loginCookies[0], /SameSite=Lax/i);
+    assert.doesNotMatch(loginCookies[1], /HttpOnly/i);
 
     const secondUserToken = signTestToken(
       { sub: "64b000000000000000000003", role: "user" },
@@ -933,6 +1002,265 @@ test("logout revokes only its token across protected endpoints", async () => {
     User.findOne = originalFindOne;
     RevokedToken.exists = originalExists;
     RevokedToken.updateOne = originalUpdateOne;
+    RefreshToken.create = originalRefreshCreate;
+    RefreshToken.updateMany = originalRefreshUpdateMany;
+  }
+});
+
+test("refresh endpoint enforces double-submit CSRF validation", async () => {
+  const missingCsrf = await call("/api/auth/refresh", { method: "POST" });
+  assert.equal(missingCsrf.status, 403);
+
+  const noRefreshCookie = await call("/api/auth/refresh", {
+    method: "POST",
+    headers: {
+      Cookie: "pulsework_csrf=test-csrf-token",
+      "X-CSRF-Token": "test-csrf-token",
+    },
+  });
+  assert.equal(noRefreshCookie.status, 401);
+  assert.equal(noRefreshCookie.headers.getSetCookie().length, 2);
+});
+
+test("email verification token can be consumed only once", async () => {
+  const originalTokenFindOne = OneTimeAuthToken.findOne;
+  const originalUserFindById = User.findById;
+  const tokenRecord = {
+    userId: "64b000000000000000000001",
+    purpose: "email_verification",
+    usedAt: null,
+    save: async () => {},
+  };
+  const userRecord = {
+    emailVerified: false,
+    save: async () => {},
+  };
+  OneTimeAuthToken.findOne = () => ({
+    session: async () => tokenRecord.usedAt ? null : tokenRecord,
+  });
+  User.findById = () => ({ session: async () => userRecord });
+
+  try {
+    const first = await call("/api/auth/verify-email", json({ token: "one-time-verification-token" }));
+    assert.equal(first.status, 200);
+    assert.equal(userRecord.emailVerified, true);
+    assert.ok(tokenRecord.usedAt);
+
+    const reused = await call("/api/auth/verify-email", json({ token: "one-time-verification-token" }));
+    assert.equal(reused.status, 400);
+  } finally {
+    OneTimeAuthToken.findOne = originalTokenFindOne;
+    User.findById = originalUserFindById;
+  }
+});
+
+test("password reset is single-use and invalidates prior sessions", async () => {
+  const originalTokenFindOne = OneTimeAuthToken.findOne;
+  const originalTokenUpdateMany = OneTimeAuthToken.updateMany;
+  const originalUserFindById = User.findById;
+  const originalRefreshUpdateMany = RefreshToken.updateMany;
+  const tokenRecord = {
+    userId: "64b000000000000000000001",
+    purpose: "password_reset",
+    usedAt: null,
+    save: async () => {},
+  };
+  const userRecord = {
+    tokenVersion: 4,
+    password: "old-password-hash",
+    save: async () => {},
+  };
+  let sessionsRevoked = false;
+  OneTimeAuthToken.findOne = () => ({
+    session: async () => tokenRecord.usedAt ? null : tokenRecord,
+  });
+  OneTimeAuthToken.updateMany = async () => ({ acknowledged: true });
+  User.findById = () => ({ session: async () => userRecord });
+  RefreshToken.updateMany = async () => {
+    sessionsRevoked = true;
+    return { acknowledged: true };
+  };
+
+  try {
+    const first = await call("/api/auth/reset-password", json({
+      token: "one-time-password-reset-token",
+      password: "NewStrongPass123!",
+    }));
+    assert.equal(first.status, 200);
+    assert.equal(userRecord.tokenVersion, 5);
+    assert.notEqual(userRecord.password, "old-password-hash");
+    assert.equal(sessionsRevoked, true);
+
+    const reused = await call("/api/auth/reset-password", json({
+      token: "one-time-password-reset-token",
+      password: "NewStrongPass123!",
+    }));
+    assert.equal(reused.status, 400);
+  } finally {
+    OneTimeAuthToken.findOne = originalTokenFindOne;
+    OneTimeAuthToken.updateMany = originalTokenUpdateMany;
+    User.findById = originalUserFindById;
+    RefreshToken.updateMany = originalRefreshUpdateMany;
+  }
+});
+
+test("new invitees are verified, linked to an employee, and added to the invited team role", async () => {
+  const originalInvitationFindOne = TeamInvitation.findOne;
+  const originalUserFindOne = User.findOne;
+  const originalUserCreate = User.create;
+  const originalEmployeeFindOne = Employee.findOne;
+  const originalEmployeeCreate = Employee.create;
+  const originalTeamFindById = Team.findById;
+  const originalRefreshCreate = RefreshToken.create;
+  const invitation = {
+    teamId: "64b000000000000000000020",
+    email: "invitee@example.com",
+    role: "manager",
+    acceptedAt: null,
+    save: async () => {},
+  };
+  const memberIds = [];
+  const team = {
+    members: { addToSet: (id) => memberIds.push(String(id)) },
+    memberRoles: [],
+    save: async () => {},
+  };
+  let createdUser;
+  let createdEmployee;
+  TeamInvitation.findOne = () => ({
+    session: async () => invitation.acceptedAt ? null : invitation,
+  });
+  User.findOne = () => ({ session: async () => null });
+  User.create = async (documents) => {
+    createdUser = {
+      _id: "64b000000000000000000021",
+      id: "64b000000000000000000021",
+      role: "user",
+      name: documents[0].name,
+      email: documents[0].email,
+      emailVerified: documents[0].emailVerified,
+      tokenVersion: 0,
+    };
+    return [createdUser];
+  };
+  Employee.findOne = () => resolvedQuery(null);
+  Employee.create = async (documents) => {
+    [createdEmployee] = documents;
+    return documents;
+  };
+  Team.findById = () => ({ session: async () => team });
+  RefreshToken.create = async () => [{}];
+
+  try {
+    const response = await call("/api/auth/invitations/accept", json({
+      token: "team-invitation-secret-token",
+      name: "Invitee",
+      password: "StrongPass123!",
+    }));
+    assert.equal(response.status, 201);
+    assert.equal(createdUser.emailVerified, true);
+    assert.equal(createdEmployee.status, "inactive");
+    assert.equal(String(createdEmployee.userId), createdUser.id);
+    assert.deepEqual(memberIds, [createdUser.id]);
+    assert.deepEqual(team.memberRoles.map(({ role }) => role), ["manager"]);
+    assert.equal(invitation.acceptedAt instanceof Date, true);
+
+    const reused = await call("/api/auth/invitations/accept", json({
+      token: "team-invitation-secret-token",
+      name: "Invitee",
+      password: "StrongPass123!",
+    }));
+    assert.equal(reused.status, 400);
+  } finally {
+    TeamInvitation.findOne = originalInvitationFindOne;
+    User.findOne = originalUserFindOne;
+    User.create = originalUserCreate;
+    Employee.findOne = originalEmployeeFindOne;
+    Employee.create = originalEmployeeCreate;
+    Team.findById = originalTeamFindById;
+    RefreshToken.create = originalRefreshCreate;
+  }
+});
+
+test("refresh token rotation succeeds once and reuse revokes its family", async () => {
+  const originalRefreshFindOne = RefreshToken.findOne;
+  const originalRefreshUpdateMany = RefreshToken.updateMany;
+  const originalRefreshCreate = RefreshToken.create;
+  const originalUserFindById = User.findById;
+  const record = {
+    userId: "64b000000000000000000001",
+    familyId: "test-family",
+    expiresAt: new Date(Date.now() + 60_000),
+    usedAt: null,
+    revokedAt: null,
+    save: async () => {},
+  };
+  let familyRevoked = false;
+  RefreshToken.findOne = () => ({ session: async () => record });
+  RefreshToken.updateMany = async () => {
+    familyRevoked = true;
+    return { acknowledged: true };
+  };
+  RefreshToken.create = async () => [{}];
+  User.findById = () => ({
+    session: async () => ({
+      id: record.userId,
+      role: "user",
+      emailVerified: true,
+      isActive: true,
+    }),
+  });
+
+  try {
+    const first = await rotateRefreshToken("original-refresh-token");
+    assert.equal(first.status, "rotated");
+    assert.equal(first.familyId, "test-family");
+    assert.equal(typeof first.token, "string");
+
+    const reused = await rotateRefreshToken("original-refresh-token");
+    assert.equal(reused.status, "reuse");
+    assert.equal(familyRevoked, true);
+  } finally {
+    RefreshToken.findOne = originalRefreshFindOne;
+    RefreshToken.updateMany = originalRefreshUpdateMany;
+    RefreshToken.create = originalRefreshCreate;
+    User.findById = originalUserFindById;
+  }
+});
+
+test("unverified accounts and invalidated token versions cannot use access tokens", async () => {
+  const originalFindById = User.findById;
+  const unverifiedToken = signTestToken(
+    { sub: "64b000000000000000000001", role: "user", tokenVersion: 0 },
+    { expiresIn: "1h" }
+  );
+  const staleVersionToken = signTestToken(
+    { sub: "64b000000000000000000001", role: "user", tokenVersion: 1 },
+    { expiresIn: "1h" }
+  );
+  try {
+    User.findById = (id) => ({
+      select: async () => ({
+        id: String(id),
+        role: "user",
+        isActive: true,
+        emailVerified: false,
+        tokenVersion: 0,
+      }),
+    });
+    assert.equal((await call("/api/tasks", { headers: { Authorization: `Bearer ${unverifiedToken}` } })).status, 401);
+    User.findById = (id) => ({
+      select: async () => ({
+        id: String(id),
+        role: "user",
+        isActive: true,
+        emailVerified: true,
+        tokenVersion: 2,
+      }),
+    });
+    assert.equal((await call("/api/tasks", { headers: { Authorization: `Bearer ${staleVersionToken}` } })).status, 401);
+  } finally {
+    User.findById = originalFindById;
   }
 });
 
@@ -1118,6 +1446,42 @@ test("AI project planning rejects malformed generated JSON", async () => {
     globalThis.fetch = originalFetch;
     if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = originalApiKey;
+  }
+});
+
+test("AI daily quota denies excess calls and records the denial", async () => {
+  const originalFindOneAndUpdate = AIDailyUsage.findOneAndUpdate;
+  const originalUpdateOne = AIDailyUsage.updateOne;
+  const originalLogCreate = AIUsageLog.create;
+  let decrement;
+  let loggedUsage;
+  AIDailyUsage.findOneAndUpdate = async () => ({ _id: "quota-row", count: 51 });
+  AIDailyUsage.updateOne = async (...args) => {
+    decrement = args;
+    return { acknowledged: true };
+  };
+  AIUsageLog.create = async (entry) => {
+    loggedUsage = entry;
+    return entry;
+  };
+
+  try {
+    const response = await call("/api/ai/task-description", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ title: "Plan the release" }),
+    });
+    assert.equal(response.status, 429);
+    assert.equal(loggedUsage.operation, "task-description");
+    assert.equal(loggedUsage.statusCode, 429);
+    assert.equal(decrement[1].$inc.count, -1);
+  } finally {
+    AIDailyUsage.findOneAndUpdate = originalFindOneAndUpdate;
+    AIDailyUsage.updateOne = originalUpdateOne;
+    AIUsageLog.create = originalLogCreate;
   }
 });
 

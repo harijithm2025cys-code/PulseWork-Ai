@@ -1,6 +1,7 @@
 const defaultApiUrl = `${window.location.protocol}//${window.location.hostname}:5000/api`;
 const API_URL = (import.meta.env.VITE_API_URL || defaultApiUrl).replace(/\/$/, "");
 const SESSION_KEY = "pulsework-session";
+let refreshPromise;
 
 export const getApiUrl = (path) => `${API_URL}${path}`;
 export const getSocketUrl = () => API_URL.replace(/\/api$/, "");
@@ -32,19 +33,76 @@ export function clearSession() {
   window.dispatchEvent(new Event("pulsework:session-changed"));
 }
 
+function getCsrfToken() {
+  const cookie = document.cookie.split(";").map((part) => part.trim())
+    .find((part) => part.startsWith("pulsework_csrf="));
+  return cookie?.slice("pulsework_csrf=".length) || null;
+}
+
+async function requestRefresh() {
+  const csrfToken = getCsrfToken();
+  if (!csrfToken) return null;
+  let response;
+  try {
+    response = await fetch(`${API_URL}/auth/refresh`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "X-CSRF-Token": csrfToken },
+    });
+  } catch {
+    throw new Error("Cannot reach the PulseWork API. Check your connection and try again.");
+  }
+  if (response.status === 401 || response.status === 403) return null;
+  if (!response.ok) throw new Error(`Session refresh failed (${response.status})`);
+  let session;
+  try {
+    session = await response.json();
+  } catch {
+    throw new Error("The session refresh response was invalid. Try again.");
+  }
+  if (!session?.user || typeof session.token !== "string") {
+    throw new Error("The session refresh response was invalid. Try again.");
+  }
+  saveSession(session);
+  return session.token;
+}
+
+export function refreshSession() {
+  if (!refreshPromise) {
+    refreshPromise = requestRefresh().finally(() => {
+      refreshPromise = null;
+    });
+  }
+  return refreshPromise;
+}
+
+async function fetchWithToken(path, options, headers, token, credentials) {
+  const requestHeaders = new Headers(headers);
+  if (token) requestHeaders.set("Authorization", `Bearer ${token}`);
+  try {
+    return await fetch(`${API_URL}${path}`, { ...options, headers: requestHeaders, credentials });
+  } catch {
+    throw new Error("Cannot reach the PulseWork API. Check that the backend is running.");
+  }
+}
+
 export async function apiRequest(path, { auth = true, ...options } = {}) {
   const headers = new Headers(options.headers);
   const session = auth ? getSession() : null;
-  if (session?.token) headers.set("Authorization", `Bearer ${session.token}`);
   if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
-  let response;
-  try {
-    response = await fetch(`${API_URL}${path}`, { ...options, headers, credentials: "omit" });
-  } catch {
-    throw new Error("Cannot reach the PulseWork API. Check that the backend is running.");
+  const credentials = path.startsWith("/auth/") ? "include" : "omit";
+  let response = await fetchWithToken(path, options, headers, session?.token, credentials);
+  if (response.status === 401 && session?.token) {
+    const currentToken = getSession()?.token;
+    const token = currentToken !== session.token ? currentToken : await refreshSession();
+    if (token) response = await fetchWithToken(path, options, headers, token, credentials);
+    else {
+      clearSession();
+      window.dispatchEvent(new Event("pulsework:session-expired"));
+    }
   }
 
   let body;
@@ -55,12 +113,14 @@ export async function apiRequest(path, { auth = true, ...options } = {}) {
   }
 
   if (!response.ok) {
-    if (response.status === 401 && auth) {
+    if (response.status === 401 && auth && getSession()) {
       clearSession();
       window.dispatchEvent(new Event("pulsework:session-expired"));
     }
     const fieldErrors = body?.errors ? Object.values(body.errors).join(" ") : "";
-    throw new Error(fieldErrors || body?.message || `API request failed (${response.status})`);
+    const error = new Error(fieldErrors || body?.message || `API request failed (${response.status})`);
+    error.code = body?.code;
+    throw error;
   }
 
   return body;
@@ -69,17 +129,20 @@ export async function apiRequest(path, { auth = true, ...options } = {}) {
 export async function apiBlob(path) {
   const headers = new Headers();
   const session = getSession();
-  if (session?.token) headers.set("Authorization", `Bearer ${session.token}`);
 
-  let response;
-  try {
-    response = await fetch(getApiUrl(path), { headers, credentials: "omit" });
-  } catch {
-    throw new Error("Cannot reach the PulseWork API. Check that the backend is running.");
+  let response = await fetchWithToken(path, {}, headers, session?.token, "omit");
+  if (response.status === 401 && session?.token) {
+    const currentToken = getSession()?.token;
+    const token = currentToken !== session.token ? currentToken : await refreshSession();
+    if (token) response = await fetchWithToken(path, {}, headers, token, "omit");
+    else {
+      clearSession();
+      window.dispatchEvent(new Event("pulsework:session-expired"));
+    }
   }
 
   if (!response.ok) {
-    if (response.status === 401) {
+    if (response.status === 401 && getSession()) {
       clearSession();
       window.dispatchEvent(new Event("pulsework:session-expired"));
     }

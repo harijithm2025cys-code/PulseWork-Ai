@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -8,7 +8,7 @@ import AuthLayout from "@/components/AuthLayout";
 import FormField from "@/components/FormField";
 import IconInput from "@/components/IconInput";
 import { btn } from "@/theme";
-import { apiRequest, saveSession } from "@/data/api";
+import { apiRequest } from "@/data/api";
 
 const schema = z
   .object({
@@ -18,7 +18,9 @@ const schema = z
       .string()
       .min(8, { error: "Use at least 8 characters" })
       .regex(/[A-Z]/, { error: "Add at least one capital letter" })
-      .regex(/[0-9]/, { error: "Add at least one number" }),
+      .regex(/[a-z]/, { error: "Add at least one lowercase letter" })
+      .regex(/[0-9]/, { error: "Add at least one number" })
+      .regex(/[^A-Za-z0-9]/, { error: "Add at least one special character" }),
     confirm: z.string(),
   })
   // Compare both passwords; show the error under "confirm"
@@ -26,29 +28,58 @@ const schema = z
 
 // Password strength: 0 to 4
 const strength = (p = "") =>
-  [p.length >= 8, /[A-Z]/.test(p), /[0-9]/.test(p), /[^A-Za-z0-9]/.test(p)].filter(Boolean).length;
+  [/[A-Z]/.test(p), /[a-z]/.test(p), /[0-9]/.test(p), /[^A-Za-z0-9]/.test(p)].filter(Boolean).length;
 const barColors = ["bg-red-500", "bg-amber-500", "bg-lime-400", "bg-mist"];
 
 function Register() {
-  const navigate = useNavigate();
   const [apiError, setApiError] = useState("");
+  const [registeredEmail, setRegisteredEmail] = useState("");
+  const [resendMessage, setResendMessage] = useState("");
   const { register, handleSubmit, control, formState: { errors } } = useForm({ resolver: zodResolver(schema) });
   const score = strength(useWatch({ control, name: "password" }));
 
   const onSubmit = async (data) => {
     setApiError("");
     try {
-      const session = await apiRequest("/auth/register", {
+      await apiRequest("/auth/register", {
         method: "POST",
         auth: false,
         body: JSON.stringify({ name: data.name, email: data.email, password: data.password }),
       });
-      saveSession(session);
-      navigate("/dashboard");
+      setRegisteredEmail(data.email);
     } catch (error) {
+      if (error.code === "verification_email_delivery_failed") setRegisteredEmail(data.email);
       setApiError(error.message);
     }
   };
+
+  const resendVerification = async () => {
+    try {
+      const response = await apiRequest("/auth/verify-email/resend", {
+        method: "POST",
+        auth: false,
+        body: JSON.stringify({ email: registeredEmail }),
+      });
+      setResendMessage(response.message);
+    } catch (error) {
+      setResendMessage(error.message);
+    }
+  };
+
+  if (registeredEmail) {
+    return (
+      <AuthLayout
+        title="Check your email"
+        subtitle={`We sent a verification link to ${registeredEmail}. Verify your address before signing in.`}
+        footer={<Link to="/login" className="font-semibold text-mist hover:underline">Go to sign in</Link>}
+      >
+        <button type="button" onClick={resendVerification} className={`${btn.base} ${btn.outline} w-full`}>
+          Resend verification email
+        </button>
+        {resendMessage && <p role="status" className="mt-4 text-sm text-mist/70">{resendMessage}</p>}
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout
@@ -72,7 +103,7 @@ function Register() {
         </FormField>
 
         <FormField label="Password" htmlFor="password" error={errors.password?.message}>
-          <IconInput id="password" type="password" icon={Lock} placeholder="8+ characters, 1 capital, 1 number"
+          <IconInput id="password" type="password" icon={Lock} placeholder="8+ chars, upper/lowercase, number, symbol"
             error={!!errors.password} {...register("password")} />
           {/* Strength bar: 4 segments fill as the password gets stronger */}
           <div className="mt-2 flex gap-1.5" aria-hidden="true">

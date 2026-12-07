@@ -17,6 +17,19 @@ import commentRouter from "./routes/commentRouter.js";
 import { notFound, errorHandler } from "./middleware/errorMiddleware.js";
 
 const app = express();
+const configuredTrustProxy = process.env.TRUST_PROXY;
+if (configuredTrustProxy) {
+  app.set(
+    "trust proxy",
+    configuredTrustProxy === "true"
+      ? 1
+      : configuredTrustProxy === "false"
+        ? false
+        : /^\d+$/.test(configuredTrustProxy)
+          ? Number(configuredTrustProxy)
+          : configuredTrustProxy
+  );
+}
 
 app.use(helmetConfig);
 app.use(corsConfig);

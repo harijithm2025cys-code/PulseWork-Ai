@@ -3,9 +3,13 @@ import Employee from "../model/employee.js";
 import Team from "../model/Team.js";
 import User from "../model/User.js";
 import Task from "../model/Task.js";
+import TeamInvitation from "../model/TeamInvitation.js";
 import { canManageTeam, getTeamForMember, listUserTeams } from "../services/teamAccess.js";
 import { buildInsights } from "./projectController.js";
 import { AIProviderError, generateAIText } from "../services/aiProvider.js";
+import { buildAppUrl, isEmailDeliveryConfigured, sendEmail } from "../services/emailDelivery.js";
+import { hashOneTimeToken } from "../services/oneTimeAuthTokens.js";
+import { randomBytes } from "node:crypto";
 
 const notFound = (res) => res.status(404).json({ message: "Team not found" });
 const forbidden = (res) => res.status(403).json({ message: "Only a team owner or manager can manage this team" });
@@ -206,6 +210,52 @@ export async function addTeamMember(req, res) {
   if (!team.members.some((id) => String(id) === String(memberId))) team.members.push(memberId);
   await team.save();
   res.json({ team });
+}
+
+export async function inviteTeamMember(req, res) {
+  if (!mongoose.isValidObjectId(req.params.id)) return notFound(res);
+  const team = await getTeamForMember(req.params.id, req.user.id, req.user.role);
+  if (!team) return notFound(res);
+  if (!canManageTeam(team, req.user.id, req.user.role)) return forbidden(res);
+  if (!isEmailDeliveryConfigured()) {
+    return res.status(503).json({ message: "Email delivery is not configured" });
+  }
+
+  const existingUser = await User.findOne({ email: req.body.email }).select("_id");
+  if (existingUser && (
+    team.members.some((id) => String(id) === String(existingUser._id))
+    || team.memberRoles?.some((member) => String(member.userId) === String(existingUser._id))
+  )) {
+    return res.status(409).json({ message: "This user is already a team member" });
+  }
+  const pending = await TeamInvitation.exists({
+    teamId: team._id,
+    email: req.body.email,
+    acceptedAt: null,
+    expiresAt: { $gt: new Date() },
+  });
+  if (pending) return res.status(409).json({ message: "An active invitation already exists for this email" });
+
+  const token = randomBytes(32).toString("base64url");
+  const invitation = await TeamInvitation.create({
+    teamId: team._id,
+    email: req.body.email,
+    role: req.body.role,
+    invitedBy: req.user.id,
+    tokenHash: hashOneTimeToken(token),
+    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+  });
+  try {
+    await sendEmail({
+      to: req.body.email,
+      subject: `Invitation to join ${team.name} on PulseWork`,
+      text: `Accept your team invitation: ${buildAppUrl(`/accept-invite?token=${token}`)}`,
+    });
+  } catch (error) {
+    await TeamInvitation.deleteOne({ _id: invitation._id });
+    throw error;
+  }
+  res.status(201).json({ message: "Team invitation sent" });
 }
 
 export async function removeTeamMember(req, res) {

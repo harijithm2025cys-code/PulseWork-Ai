@@ -8,7 +8,8 @@ const userSchema = new mongoose.Schema(
     password: { type: String, required: true, select: false }, // never returned unless asked
     role: { type: String, enum: ["user", "admin"], default: "user" },
     isActive: { type: Boolean, default: true },
-    emailVerified: { type: Boolean, default: false },
+    emailVerified: { type: Boolean, default: true },
+    tokenVersion: { type: Number, default: 0 },
     avatarUrl: { type: String },
     avatarPublicId: { type: String },
     avatarResourceType: { type: String },

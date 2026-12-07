@@ -30,5 +30,6 @@ export default cors({
     if (!origin || isAllowedOrigin(origin)) return cb(null, true);
     cb(new Error("Not allowed by CORS"));
   },
-  allowedHeaders: ["Content-Type", "Authorization"],
+  credentials: true,
+  allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token"],
 });
