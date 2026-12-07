@@ -12,7 +12,8 @@ const employeeSchema = new mongoose.Schema(
       maxlength: 60,
     },
     department: { type: String, trim: true, default: "General", maxlength: 60 },
-    status: { type: String, enum: ["active", "inactive"], default: "active", index: true },
+    status: { type: String, enum: ["active", "inactive", "pending"], default: "active", index: true },
+    onboardingStatus: { type: String, enum: ["pending", "approved", "rejected"], default: "approved", index: true },
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", unique: true, sparse: true },
   },
   { timestamps: true }

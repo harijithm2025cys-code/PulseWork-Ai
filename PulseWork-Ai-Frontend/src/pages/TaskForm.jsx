@@ -7,7 +7,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { ClipboardList, CalendarDays, Sparkles } from "lucide-react";
 import Logo from "@/components/Logo";
 import ProfilePhoto from "@/components/ProfilePhoto";
-import { apiRequest } from "@/data/api";
+import { apiRequest, getSession } from "@/data/api";
 import FormField from "@/components/FormField";
 import IconInput from "@/components/IconInput";
 import { btn, card, fieldClass, heading } from "@/theme";
@@ -22,7 +22,8 @@ const priorityStyle = {
 const schema = z.object({
   title: z.string().min(3, { error: "Title must be at least 3 characters" }),
   description: z.string().min(10, { error: "Describe the task in at least 10 characters" }),
-  assignedTo: z.string().min(1, { error: "Choose an employee" }),
+  teamId: z.string().optional(),
+  assignedTo: z.string().optional(),
   priority: z.enum(["Low", "Medium", "High"], { error: "Choose a priority" }),
   dueDate: z
     .string()
@@ -35,36 +36,72 @@ const schema = z.object({
 function TaskForm() {
   const navigate = useNavigate();
   const { taskId } = useParams();
+  const sessionUser = getSession()?.user;
   const [apiError, setApiError] = useState("");
   const [saving, setSaving] = useState(false);
   const [loadingTask, setLoadingTask] = useState(Boolean(taskId));
   const [generatingDescription, setGeneratingDescription] = useState(false);
   const [aiError, setAiError] = useState("");
+  const [suggestions, setSuggestions] = useState([]);
+  const [suggestingAssignee, setSuggestingAssignee] = useState(false);
+  const [suggestionError, setSuggestionError] = useState("");
   const [selectedImage, setSelectedImage] = useState(null);
   const [imageError, setImageError] = useState("");
   const [imagePreview, setImagePreview] = useState("");
+  const [teams, setTeams] = useState([]);
+  const [teamId, setTeamId] = useState("");
   const [employees, setEmployees] = useState([]);
-  const [employeesLoading, setEmployeesLoading] = useState(true);
+  const [loadedEmployeeTeamId, setLoadedEmployeeTeamId] = useState("");
+  const [teamsLoading, setTeamsLoading] = useState(true);
   const { register, handleSubmit, control, getValues, setValue, formState: { errors } } = useForm({
     resolver: zodResolver(schema),
     defaultValues: { assignedTo: "", priority: "Medium" },
   });
   const taskTitle = useWatch({ control, name: "title" });
+  const selectedTeam = teams.find((team) => team.id === teamId);
+  const canAssign = Boolean(selectedTeam && (sessionUser?.role === "admin"
+    ||
+    selectedTeam.createdBy === sessionUser?.id
+    || selectedTeam.memberRoles?.some((member) => member.userId === sessionUser?.id
+      && ["owner", "manager"].includes(member.role))
+  ));
+  const employeesLoading = canAssign && loadedEmployeeTeamId !== teamId;
 
   useEffect(() => {
     let active = true;
+    apiRequest("/teams")
+      .then(({ teams: results }) => {
+        if (!active) return;
+        setTeams(results);
+        setTeamId((current) => current || results[0]?.id || "");
+      })
+      .catch((error) => { if (active) setApiError(error.message); })
+      .finally(() => { if (active) setTeamsLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!canAssign) return undefined;
+    let active = true;
     apiRequest("/employees?status=active&assignable=true")
       .then(({ employees: results }) => {
-        if (active) setEmployees(results);
+        if (active) {
+          const memberIds = new Set([
+            selectedTeam?.createdBy,
+            ...(selectedTeam?.members || []),
+            ...(selectedTeam?.memberRoles || []).map((member) => member.userId),
+          ]);
+          setEmployees(results.filter((employee) => memberIds.has(employee.userId)));
+        }
       })
       .catch((error) => {
         if (active) setApiError(error.message);
       })
       .finally(() => {
-        if (active) setEmployeesLoading(false);
+        if (active) setLoadedEmployeeTeamId(selectedTeam.id);
       });
     return () => { active = false; };
-  }, []);
+  }, [canAssign, selectedTeam]);
 
   useEffect(() => {
     if (!taskId) return undefined;
@@ -72,6 +109,7 @@ function TaskForm() {
     apiRequest(`/tasks/${taskId}`)
       .then(({ task }) => {
         if (!active) return;
+        setTeamId(task.teamId);
         for (const field of ["title", "description", "priority", "dueDate"]) {
           setValue(field, task[field] || "");
         }
@@ -92,18 +130,33 @@ function TaskForm() {
 
   const onSubmit = async (data) => {
     setApiError("");
+    if (!taskId && !teamId) {
+      setApiError("Choose a team for this task.");
+      return;
+    }
     setSaving(true);
     try {
+      const payload = { ...data };
+      if (!canAssign) {
+        delete payload.assignedTo;
+      } else if (taskId && !payload.assignedTo) {
+        payload.assignedTo = null;
+      } else if (!payload.assignedTo) {
+        delete payload.assignedTo;
+      }
+
       if (taskId) {
+        delete payload.teamId;
         await apiRequest(`/tasks/${taskId}`, {
           method: "PATCH",
-          body: JSON.stringify(data),
+          body: JSON.stringify(payload),
         });
         navigate("/dashboard");
         return;
       }
+      payload.teamId = teamId;
       const body = new FormData();
-      Object.entries(data).forEach(([key, value]) => body.append(key, value));
+      Object.entries(payload).forEach(([key, value]) => body.append(key, value));
       if (selectedImage) body.append("image", selectedImage);
       await apiRequest("/tasks", { method: "POST", body });
       navigate("/dashboard");
@@ -133,6 +186,22 @@ function TaskForm() {
     }
   };
 
+  const suggestAssignees = async () => {
+    setSuggestionError("");
+    setSuggestingAssignee(true);
+    try {
+      const { suggestions: ranked } = await apiRequest("/teams/assignee-suggestions", {
+        method: "POST",
+        body: JSON.stringify({ teamId, title: getValues("title") }),
+      });
+      setSuggestions(ranked);
+    } catch (error) {
+      setSuggestionError(error.message);
+    } finally {
+      setSuggestingAssignee(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-ink text-mist">
       {/* Top bar */}
@@ -150,7 +219,11 @@ function TaskForm() {
           className={`${card} relative p-8 shadow-2xl shadow-black/20`}
         >
           <h1 className={`text-2xl font-bold text-mist ${heading}`}>{taskId ? "Edit Task" : "Create New Task"}</h1>
-          <p className="mb-6 mt-1 text-mist/60">{taskId ? "Update the task details and assignment." : "Fill in the details and assign it to a teammate."}</p>
+          <p className="mb-6 mt-1 text-mist/60">
+            {taskId
+              ? "Update the task details."
+              : "Choose a team, fill in the details, and optionally assign an active team member."}
+          </p>
 
           {loadingTask ? <p className="py-8 text-center text-mist/60">Loading task...</p> : <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-1">
 
@@ -209,17 +282,57 @@ function TaskForm() {
               {imagePreview && <img src={imagePreview} alt="Selected task attachment preview" className="mt-3 max-h-48 rounded-xl object-contain" />}
             </div>}
 
-            <FormField label="Assigned employee" htmlFor="assignedTo" error={errors.assignedTo?.message}>
-              <select id="assignedTo" className={`${fieldClass} ${errors.assignedTo ? "border-red-400" : ""}`} {...register("assignedTo")} disabled={employeesLoading}>
-                <option value="">{employeesLoading ? "Loading employees..." : "Choose an employee"}</option>
-                {employees.map((employee) => (
-                  <option key={employee.id} value={employee.id}>
-                    {employee.name} · {employee.department} · {employee.designation || employee.role}
-                  </option>
-                ))}
-              </select>
-              {!employeesLoading && employees.length === 0 && <p className="mt-2 text-sm text-mist/50">No active employees are available. Ask an admin to add an employee.</p>}
-            </FormField>
+            {!taskId && (
+              <FormField label="Team" htmlFor="teamId">
+                <select id="teamId" value={teamId} onChange={(event) => {
+                  setTeamId(event.target.value);
+                  setValue("teamId", event.target.value);
+                }} disabled={teamsLoading || teams.length === 0} className={fieldClass}>
+                  <option value="">{teamsLoading ? "Loading teams..." : "Choose a team"}</option>
+                  {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+                </select>
+                {!teamsLoading && teams.length === 0 && <p className="mt-2 text-sm text-mist/50">Create or join a team before making a task.</p>}
+              </FormField>
+            )}
+
+            {canAssign ? (
+              <FormField label="Assigned employee (optional)" htmlFor="assignedTo" error={errors.assignedTo?.message}>
+                <select id="assignedTo" className={`${fieldClass} ${errors.assignedTo ? "border-red-400" : ""}`} {...register("assignedTo")} disabled={employeesLoading}>
+                  <option value="">{employeesLoading ? "Loading employees..." : "Leave unassigned"}</option>
+                  {employees.map((employee) => (
+                    <option key={employee.id} value={employee.id}>
+                      {employee.name} · {employee.department} · {employee.designation || employee.role}
+                    </option>
+                  ))}
+                </select>
+                {!employeesLoading && employees.length === 0 && <p className="mt-2 text-sm text-mist/50">No active team members are available to assign.</p>}
+                <button type="button" onClick={suggestAssignees} disabled={suggestingAssignee || employeesLoading || !teamId}
+                  className="mt-3 text-sm font-semibold text-mist hover:underline disabled:opacity-50">
+                  {suggestingAssignee ? "Ranking workload..." : "Suggest assignee"}
+                </button>
+                {suggestionError && <p role="alert" className="mt-2 text-sm text-red-300">{suggestionError}</p>}
+                {suggestions.length > 0 && (
+                  <ol className="mt-3 space-y-2">
+                    {suggestions.map((suggestion, index) => (
+                      <li key={suggestion.employeeId} className="flex items-start justify-between gap-3 rounded-xl border border-mist/10 p-3 text-sm">
+                        <div>
+                          <p className="font-medium">{index + 1}. {suggestion.name} · {suggestion.openTasks} open · {suggestion.overdueTasks} overdue</p>
+                          <p className="mt-1 text-xs text-mist/50">{suggestion.explanation}</p>
+                        </div>
+                        <button type="button" onClick={() => setValue("assignedTo", suggestion.employeeId, { shouldDirty: true })}
+                          className="shrink-0 text-xs font-semibold text-mist hover:underline">Choose</button>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </FormField>
+            ) : (
+              <p className="rounded-xl bg-mist/5 p-3 text-sm text-mist/60">
+                {taskId
+                  ? "Only team owners and managers can change task assignments."
+                  : "Tasks you create will be unassigned. Team owners and managers can assign tasks."}
+              </p>
+            )}
 
             <div className="grid gap-x-4 sm:grid-cols-2">
               {/* Priority: 3 radio buttons styled as a segmented selector */}
@@ -246,7 +359,7 @@ function TaskForm() {
 
             <div className="space-y-2 pt-2">
               {apiError && <p role="alert" className="rounded-xl bg-red-500/10 p-3 text-sm text-red-300">{apiError}</p>}
-              <button type="submit" disabled={saving || employeesLoading} className={`${btn.base} ${btn.primary} w-full disabled:cursor-wait disabled:opacity-60`}>
+              <button type="submit" disabled={saving || employeesLoading || teamsLoading || (!taskId && !teamId)} className={`${btn.base} ${btn.primary} w-full disabled:cursor-wait disabled:opacity-60`}>
                 {saving ? "Saving..." : taskId ? "Save Task" : "Create Task"}
               </button>
               <Link to="/dashboard" className={`${btn.base} ${btn.ghost} w-full`}>Cancel</Link>

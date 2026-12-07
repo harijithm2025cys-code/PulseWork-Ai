@@ -13,13 +13,20 @@ PulseWork AI is a project and workforce task manager with JWT bearer authenticat
 ## Features
 
 - Bearer-token login/register/logout, role checks, and immediate account disable/role-change enforcement.
+- New accounts require a password of at least 8 characters with uppercase and lowercase letters, a number, and a special character.
 - Roles remain `user` and `admin`; new registrations are `user`.
-- Employee records can link to one existing User account. Only active employees linked to active accounts can receive tasks.
-- Tasks reference Employee, User, and Team documents. Team membership is created from the manager and assigned employee; task IDs cannot grant access outside the caller's team and task ownership.
-- Task states are `Pending`, `In Progress`, and `Completed`. Existing `done` clients remain supported during transition.
+- Registration links an existing employee by email or creates an inactive, pending employee record for review. Active linked employees are assignable without a second manual linking step.
+- Teams have explicit `owner`, `manager`, and `member` roles. Adding an assignee never adds or removes team membership.
+- Projects belong to teams; tasks can belong to a project and persist planner subtasks. Reviewed plans save through one transactional bulk-task endpoint.
+- Team owners and managers can assign tasks. AI suggestions rank active team members by open and overdue workload; the AI provides explanations only and never assigns.
+- Task states follow `Pending -> In Progress -> Completed`, with an optional team-configured `Review` step and support for reopening. State changes are audited; comments can notify mentioned task viewers.
+- Task visibility is checked for API and real-time events. Existing `done` clients remain supported during transition.
 - File uploads accept PNG/JPG/WEBP/PDF only, validate file signatures, and are limited to 5 MB. File and task-image downloads go through authenticated, ownership-scoped endpoints.
-- In-app notifications cover assignment, completion, deadlines within 24 hours, and overdue tasks. Deadline notifications are synchronized when the signed-in user opens notifications.
-- AI task-description drafting and structured project/syllabus planning are optional. AI plans are validated and returned as drafts; users must select and save tasks through the regular task API.
+- In-app notifications cover assignment, unassignment, completion, reopening, comment mentions, due-soon and overdue events. Idempotent scheduled jobs scan due dates every five minutes and produce a daily digest.
+- Socket.IO authenticates access tokens and emits task, notification, and comment events only to task viewers. The frontend refetches after reconnects and optimistically updates status with rollback on errors.
+- The scheduler currently uses `node-cron` for a single API instance. Before running multiple API replicas, move scheduled work to BullMQ/Redis and configure a Socket.IO Redis adapter.
+- Team and project insights report workload, overdue tasks, completion rate and on-time rate.
+- AI task-description drafting and structured project/syllabus planning are optional. Plans are drafts until reviewed and saved.
 
 ## Install and configure
 
@@ -72,10 +79,12 @@ MongoDB collections used by the application:
 
 - `users`: login identity, role, active/disabled state
 - `employees`: workforce profile and optional `userId` link
-- `teams`: manager-owned team and explicit user membership
-- `tasks`: `createdBy -> User`, `assignedTo -> Employee`, `teamId -> Team`
+- `teams`: explicit team roles and workflow/timezone settings
+- `projects`: project metadata, team, creator and target date
+- `tasks`: `createdBy -> User`, `assignedTo -> Employee`, `teamId -> Team`, optional `projectId -> Project`, subtasks and workflow timestamps
+- `comments` and append-only `activitylogs`: task discussion and audit history
 - `files`: upload metadata and owner
-- `notifications`: user-scoped task events
+- `notifications`: user-scoped, event-key-deduplicated notifications
 
 The app does not reset or migrate data on startup. `npm run db:check` reads the configured database. Do not run `npm run db:reset -- --yes` against production.
 
@@ -100,7 +109,7 @@ For unresolved assignments, link the employee to the correct account in Employee
 
 ## API overview
 
-Registration and login return `{ "user": ..., "token": "..." }`. The signed HS256 access token expires after 15 minutes. Send it on every protected request as `Authorization: Bearer <token>`; the API does not authenticate from cookies. No CSRF token is needed because authentication is not cookie-based. The browser frontend stores the token in local storage, which is accessible to JavaScript; use HTTPS in production and protect the app against XSS.
+Registration and login return `{ "user": ..., "token": "..." }`. The signed HS256 access token is restricted to this API and client by issuer and audience claims, and expires after 15 minutes. Existing tokens issued without these claims will require users to sign in again after deployment. Send tokens on protected requests as `Authorization: Bearer <token>`; the API does not authenticate from cookies. No CSRF token is needed because authentication is not cookie-based. The browser frontend stores the token in local storage, which is accessible to JavaScript; use HTTPS in production and protect the app against XSS.
 
 The backend checks the user’s current database role and active status on each request, so role changes and account disabling take effect immediately. Logout revokes the presented access token by storing its SHA-256 fingerprint and expiration in MongoDB; revoked tokens are rejected by the shared authentication middleware. MongoDB’s TTL index automatically removes expired revocation records. Separate logins receive unique token IDs, so revoking one session does not revoke another.
 
@@ -120,8 +129,17 @@ Set `baseUrl` to `http://localhost:5000/api`. Do not add a `Cookie` header or `x
 | `PUT /api/auth/profile-photo` | Update profile image |
 | `GET /api/tasks?scope=mine\|created\|assigned\|team` | List tasks within user/team access; `team` is manager-only |
 | `GET /api/tasks/:id` | Read a task only when creator, assignee, or authorized manager |
-| `POST /api/tasks` | Create and assign a task to an active, linked employee |
+| `POST /api/tasks` | Create a task in an explicit team; assignment is restricted to team owners/managers |
 | `PATCH /api/tasks/:id`, `DELETE /api/tasks/:id` | Update or remove an authorized task; assignees may update status |
+| `GET /api/tasks/:id/comments`, `POST /api/tasks/:id/comments` | List or create comments; mentions must already be authorized task viewers |
+| `GET /api/teams`, `GET /api/teams/:id` | List or view teams the caller belongs to |
+| `POST /api/teams`, `PATCH /api/teams/:id` | Create a team or update its timezone and review setting |
+| `POST /api/teams/:id/members`, `DELETE /api/teams/:id/members/:userId` | Admin-managed team membership |
+| `GET /api/teams/:id/insights` | Manager-only team workload and completion insights |
+| `POST /api/teams/assignee-suggestions` | Return deterministic workload ranking with AI-written explanations |
+| `GET /api/projects`, `POST /api/projects` | List or create team projects |
+| `GET /api/projects/:id/insights` | Manager-only project metrics |
+| `POST /api/projects/:id/tasks/bulk` | Transactionally save reviewed tasks and subtasks |
 | `GET /api/tasks/:id/image` | Authenticated task-image proxy |
 | `GET /api/employees?q=&department=&status=` | Search/filter employees |
 | `GET /api/employees/:id` | Employee details |
@@ -134,12 +152,25 @@ Set `baseUrl` to `http://localhost:5000/api`. Do not add a `Cookie` header or `x
 | `POST /api/ai/project-plan` | Generate a validated plan; accepts a PDF `syllabus` field or text description |
 | `GET /api/notifications`, `PATCH /api/notifications/:id/read` | User-scoped in-app notifications |
 
+### Real-time event catalog
+
+Socket.IO clients authenticate the handshake with `auth.token` containing the same access token used by REST. The server joins the socket to `user:<id>` and current `team:<id>` rooms; task events are emitted to task viewers, not broadcast to team rooms.
+
+| Event | Payload | Recipients |
+|---|---|---|
+| `task:created`, `task:updated` | `{ taskId, teamId, task }` | Task creator, current assignee, team owners/managers |
+| `task:deleted` | `{ taskId, teamId, task }` | Same task-viewer audience |
+| `notification:new` | Notification JSON | Notification recipient only |
+| `comment:created` | `{ taskId, teamId, comment }` | Task creator, current assignee, team owners/managers |
+
 ### Permission matrix
 
 | Route | Admin | User |
 |---|---|---|
-| Task list/create/update/delete | Allow within own/member teams | Allow only created or assigned tasks |
-| All team tasks | Allow for managed teams | Deny (403) |
+| Task list/create/update/delete | Allow across teams; assignment requires an active team member | Within team membership and task visibility; assignment requires owner/manager |
+| All team tasks | Allow across teams | Allow for teams the caller owns/manages |
+| Team creation and membership | Admin only | Deny (403) |
+| Team settings and insights | Allow across teams | Owner/manager only |
 | Employee list/details | Allow | Allow |
 | Employee create/update/delete | Allow | Deny (403) |
 | Admin users and role/status updates | Allow | Deny (403) |

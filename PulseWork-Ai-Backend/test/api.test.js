@@ -26,6 +26,14 @@ const signTestToken = (payload, options = {}) => jwt.sign(payload, process.env.J
 
 const { default: app } = await import("../app.js");
 
+function resolvedQuery(value) {
+  return {
+    select() { return this; },
+    session() { return this; },
+    then(resolve, reject) { return Promise.resolve(value).then(resolve, reject); },
+  };
+}
+
 let server, base, token;
 const originalUserFindById = User.findById;
 const originalRevokedTokenExists = RevokedToken.exists;
@@ -312,6 +320,7 @@ test("employee sees assigned tasks and can update only task status", async () =>
   const originalTaskFind = Task.find;
   const originalTaskFindOne = Task.findOne;
   const originalTaskFindOneAndUpdate = Task.findOneAndUpdate;
+  const originalTeamFindById = Team.findById;
   const teamId = "64b000000000000000000008";
   const employeeId = "64b000000000000000000013";
   const taskId = "64b000000000000000000014";
@@ -330,6 +339,12 @@ test("employee sees assigned tasks and can update only task status", async () =>
     status: "Pending",
   };
   Team.distinct = async () => [teamId];
+  Team.findById = () => resolvedQuery({
+    _id: teamId,
+    createdBy: "64b000000000000000000004",
+    members: ["64b000000000000000000001"],
+    memberRoles: [{ userId: "64b000000000000000000004", role: "owner" }],
+  });
   Employee.findOne = () => ({ select: async () => ({ _id: employeeId }) });
   Task.find = (filter) => ({
     populate() { return this; },
@@ -338,9 +353,9 @@ test("employee sees assigned tasks and can update only task status", async () =>
       return [{ ...task, assignedTo: employee }];
     },
   });
-  Task.findOne = async (filter) => {
+  Task.findOne = (filter) => {
     assert.deepEqual(filter.teamId, { $in: [teamId] });
-    return task;
+    return resolvedQuery(task);
   };
   Task.findOneAndUpdate = async (_filter, updates) => {
     savedUpdate = updates;
@@ -377,6 +392,7 @@ test("employee sees assigned tasks and can update only task status", async () =>
     assert.equal(forbiddenUpdate.status, 403);
   } finally {
     Team.distinct = originalTeamDistinct;
+    Team.findById = originalTeamFindById;
     Employee.findOne = originalEmployeeFindOne;
     Task.find = originalTaskFind;
     Task.findOne = originalTaskFindOne;
@@ -385,30 +401,49 @@ test("employee sees assigned tasks and can update only task status", async () =>
 });
 
 test("non-admin users cannot assign an employee when creating a task", async () => {
-  const response = await call("/api/tasks", json({
-    title: "Prepare report",
-    description: "Prepare the monthly status report.",
-    assignedTo: "64b000000000000000000013",
-    priority: "High",
-    dueDate: "2026-12-10",
-  }, true));
-
-  assert.equal(response.status, 403);
-  assert.deepEqual(await response.json(), {
-    message: "Only admins can assign tasks to employees",
+  const originalTeamFind = Team.find;
+  const originalTeamFindOne = Team.findOne;
+  Team.find = () => ({ select: async () => [{ _id: "64b000000000000000000008" }] });
+  Team.findOne = () => resolvedQuery({
+    _id: "64b000000000000000000008",
+    createdBy: "64b000000000000000000004",
+    members: ["64b000000000000000000001"],
+    memberRoles: [{ userId: "64b000000000000000000004", role: "owner" }],
   });
+  try {
+    const response = await call("/api/tasks", json({
+      title: "Prepare report",
+      description: "Prepare the monthly status report.",
+      assignedTo: "64b000000000000000000013",
+      priority: "High",
+      dueDate: "2026-12-10",
+    }, true));
+    assert.equal(response.status, 403);
+    assert.match((await response.json()).message, /team owners and managers/);
+  } finally {
+    Team.find = originalTeamFind;
+    Team.findOne = originalTeamFindOne;
+  }
 });
 
 test("regular users can create tasks without assigning an employee", async () => {
-  const originalTeamFindOneAndUpdate = Team.findOneAndUpdate;
+  const originalTeamFind = Team.find;
+  const originalTeamFindOne = Team.findOne;
   const originalTaskCreate = Task.create;
   let created;
-  Team.findOneAndUpdate = async () => ({ _id: "64b000000000000000000008" });
+  Team.find = () => ({ select: async () => [{ _id: "64b000000000000000000008" }] });
+  Team.findOne = () => resolvedQuery({
+    _id: "64b000000000000000000008",
+    createdBy: "64b000000000000000000004",
+    members: ["64b000000000000000000001"],
+    memberRoles: [{ userId: "64b000000000000000000004", role: "owner" }],
+  });
   Task.create = async (data) => {
     created = data;
     return {
       ...data,
       id: "64b000000000000000000014",
+      _id: "64b000000000000000000014",
       populate: async function () {},
       toJSON() {
         return { id: this.id, title: this.title, assignedTo: this.assignedTo };
@@ -428,7 +463,8 @@ test("regular users can create tasks without assigning an employee", async () =>
     assert.equal(created.assignedTo, null);
     assert.equal((await response.json()).task.assignedTo, null);
   } finally {
-    Team.findOneAndUpdate = originalTeamFindOneAndUpdate;
+    Team.find = originalTeamFind;
+    Team.findOne = originalTeamFindOne;
     Task.create = originalTaskCreate;
   }
 });
@@ -438,17 +474,25 @@ test("non-admin task creators cannot assign or reassign employees", async () => 
   const originalEmployeeFindOne = Employee.findOne;
   const originalTaskFindOne = Task.findOne;
   const originalTaskFindOneAndUpdate = Task.findOneAndUpdate;
+  const originalTeamFindById = Team.findById;
   const userId = "64b000000000000000000001";
   const taskId = "64b000000000000000000014";
   let updateCalled = false;
   Team.distinct = async () => ["64b000000000000000000008"];
   Employee.findOne = () => ({ select: async () => null });
-  Task.findOne = async () => ({
+  const task = {
     _id: taskId,
     createdBy: userId,
     assignedTo: null,
     teamId: "64b000000000000000000008",
+  };
+  Team.findById = () => resolvedQuery({
+    _id: "64b000000000000000000008",
+    createdBy: "64b000000000000000000004",
+    members: [userId],
+    memberRoles: [{ userId, role: "member" }],
   });
+  Task.findOne = () => resolvedQuery(task);
   Task.findOneAndUpdate = async () => {
     updateCalled = true;
     throw new Error("Task assignment update should have been rejected");
@@ -465,6 +509,7 @@ test("non-admin task creators cannot assign or reassign employees", async () => 
     assert.equal(updateCalled, false);
   } finally {
     Team.distinct = originalTeamDistinct;
+    Team.findById = originalTeamFindById;
     Employee.findOne = originalEmployeeFindOne;
     Task.findOne = originalTaskFindOne;
     Task.findOneAndUpdate = originalTaskFindOneAndUpdate;
@@ -472,9 +517,10 @@ test("non-admin task creators cannot assign or reassign employees", async () => 
 });
 
 test("admin task creation stores employee and team references", async () => {
-  const originalTeamFindOneAndUpdate = Team.findOneAndUpdate;
-  const originalTeamUpdateOne = Team.updateOne;
+  const originalTeamFind = Team.find;
+  const originalTeamFindOne = Team.findOne;
   const originalEmployeeFindOne = Employee.findOne;
+  const originalUserFindById = User.findById;
   const originalTaskCreate = Task.create;
   const teamId = "64b000000000000000000008";
   const employeeId = "64b000000000000000000013";
@@ -491,10 +537,18 @@ test("admin task creation stores employee and team references", async () => {
     { expiresIn: "1h" }
   );
   let created;
-  let membershipUpdate;
-  Team.findOneAndUpdate = async () => ({ _id: teamId });
-  Team.updateOne = async (...args) => { membershipUpdate = args; };
-  Employee.findOne = async () => employee;
+  Team.find = () => ({ select: async () => [{ _id: teamId }] });
+  Team.findOne = () => resolvedQuery({
+    _id: teamId,
+    createdBy: "64b000000000000000000004",
+    members: ["64b000000000000000000001"],
+    memberRoles: [{ userId: "64b000000000000000000004", role: "owner" }],
+    timeZone: "Asia/Kolkata",
+  });
+  Employee.findOne = () => resolvedQuery(employee);
+  User.findById = (id) => resolvedQuery(String(id) === "64b000000000000000000004"
+    ? { _id: id, role: "admin", isActive: true }
+    : { _id: employee.userId, isActive: true });
   Task.create = async (data) => {
     created = data;
     return {
@@ -535,12 +589,12 @@ test("admin task creation stores employee and team references", async () => {
     assert.equal(String(created.teamId), teamId);
     assert.equal(String(created.createdBy), "64b000000000000000000004");
     assert.equal(created.status, "Pending");
-    assert.deepEqual(membershipUpdate[1], { $addToSet: { members: employee.userId } });
     assert.equal((await response.json()).task.assignedTo.name, "Arun");
   } finally {
-    Team.findOneAndUpdate = originalTeamFindOneAndUpdate;
-    Team.updateOne = originalTeamUpdateOne;
+    Team.find = originalTeamFind;
+    Team.findOne = originalTeamFindOne;
     Employee.findOne = originalEmployeeFindOne;
+    User.findById = originalUserFindById;
     Task.create = originalTaskCreate;
   }
 });
@@ -705,11 +759,13 @@ test("register rejects passwords exceeding 72 UTF-8 bytes", async () => {
 });
 
 test("register returns a bearer token without setting cookies", async () => {
-  const originalExists = User.exists;
   const originalCreate = User.create;
-  User.exists = async () => false;
+  const originalEmployeeFindOne = Employee.findOne;
+  const originalEmployeeCreate = Employee.create;
+  let createdEmployee;
   User.create = async (data) => ({
     id: "64b000000000000000000003",
+    _id: "64b000000000000000000003",
     role: "user",
     name: data.name,
     email: data.email,
@@ -717,6 +773,11 @@ test("register returns a bearer token without setting cookies", async () => {
       return { id: this.id, role: this.role, name: this.name, email: this.email };
     },
   });
+  Employee.findOne = () => resolvedQuery(null);
+  Employee.create = async (data) => {
+    createdEmployee = data;
+    return data;
+  };
 
   try {
     const response = await call("/api/auth/register", json({
@@ -733,9 +794,51 @@ test("register returns a bearer token without setting cookies", async () => {
     });
     assert.equal(payload.sub, "64b000000000000000000003");
     assert.deepEqual(response.headers.getSetCookie(), []);
+    assert.equal(createdEmployee.status, "inactive");
+    assert.equal(createdEmployee.onboardingStatus, "pending");
+    assert.equal(String(createdEmployee.userId), "64b000000000000000000003");
   } finally {
-    User.exists = originalExists;
     User.create = originalCreate;
+    Employee.findOne = originalEmployeeFindOne;
+    Employee.create = originalEmployeeCreate;
+  }
+});
+
+test("registration links an existing employee with the same email", async () => {
+  const originalUserCreate = User.create;
+  const originalEmployeeFindOne = Employee.findOne;
+  const originalEmployeeCreate = Employee.create;
+  const linkedUserId = "64b000000000000000000016";
+  let savedEmployee;
+  const employee = {
+    userId: null,
+    save: async (options) => { savedEmployee = { userId: employee.userId, options }; },
+  };
+  User.create = async (data) => ({
+    id: linkedUserId,
+    _id: linkedUserId,
+    role: "user",
+    name: data.name,
+    email: data.email,
+  });
+  Employee.findOne = () => resolvedQuery(employee);
+  Employee.create = async () => {
+    throw new Error("An existing matching employee should be linked, not duplicated");
+  };
+
+  try {
+    const response = await call("/api/auth/register", json({
+      name: "Existing Employee",
+      email: "existing-employee@example.com",
+      password: "StrongPass123!",
+    }));
+    assert.equal(response.status, 201);
+    assert.equal(String(savedEmployee.userId), linkedUserId);
+    assert.ok(savedEmployee.options);
+  } finally {
+    User.create = originalUserCreate;
+    Employee.findOne = originalEmployeeFindOne;
+    Employee.create = originalEmployeeCreate;
   }
 });
 

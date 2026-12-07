@@ -1,14 +1,14 @@
-import { NavLink, useNavigate } from "react-router-dom";
-import { LayoutDashboard, PlusCircle, LogOut, Users, BriefcaseBusiness, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { Link, NavLink, useNavigate } from "react-router-dom";
+import { LayoutDashboard, LogOut, Users, BriefcaseBusiness, Sparkles, Bell } from "lucide-react";
 import Logo from "@/components/Logo";
 import ProfilePhoto from "@/components/ProfilePhoto";
 import { heading } from "@/theme";
 import { clearSession, getSession } from "@/data/api";
+import { useRealtime } from "@/context/useRealtime";
 
 const links = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/tasks", label: "New task", icon: PlusCircle },
+  { to: "/teams", label: "Teams", icon: Users },
   { to: "/ai/planner", label: "AI planner", icon: Sparkles },
 ];
 
@@ -21,6 +21,7 @@ const linkClass = ({ isActive }) =>
 // Sidebar + top bar shared by dashboard pages
 function DashboardLayout({ title, subtitle, children }) {
   const navigate = useNavigate();
+  const { unreadCount } = useRealtime();
   const session = getSession();
   const visibleLinks = session?.user?.role === "admin"
     ? [...links, { to: "/admin/employees", label: "Employees", icon: BriefcaseBusiness }, { to: "/admin/users", label: "Users", icon: Users }]
@@ -65,6 +66,15 @@ function DashboardLayout({ title, subtitle, children }) {
                 <LogOut size={18} />
               </button>
             </nav>
+            <Link to="/dashboard#notifications" aria-label={`${unreadCount} unread notifications`}
+              className="relative flex h-10 w-10 items-center justify-center rounded-xl text-mist/70 hover:bg-mist/10 hover:text-mist">
+              <Bell size={18} />
+              {unreadCount > 0 && (
+                <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-violet-500 px-1 text-center text-xs leading-5 text-white">
+                  {unreadCount > 99 ? "99+" : unreadCount}
+                </span>
+              )}
+            </Link>
             <ProfilePhoto />
           </div>
         </header>

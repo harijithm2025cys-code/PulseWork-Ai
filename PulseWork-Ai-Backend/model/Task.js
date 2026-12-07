@@ -8,6 +8,11 @@ const taskSchema = new mongoose.Schema(
     assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: "Employee", default: null, index: true },
     legacyAssignedTo: { type: String, trim: true },
     teamId: { type: mongoose.Schema.Types.ObjectId, ref: "Team", required: true, index: true },
+    projectId: { type: mongoose.Schema.Types.ObjectId, ref: "Project", default: null, index: true },
+    subtasks: [{
+      title: { type: String, required: true, trim: true, minlength: 1, maxlength: 200 },
+      done: { type: Boolean, default: false },
+    }],
     priority: { type: String, enum: ["Low", "Medium", "High"], default: "Medium" },
     dueDate: { type: Date, required: true, index: true },
     dueTimezone: { type: String, default: DEFAULT_TIME_ZONE, maxlength: 100 },
@@ -18,7 +23,7 @@ const taskSchema = new mongoose.Schema(
     done: { type: Boolean, default: undefined },
     status: {
       type: String,
-      enum: ["Pending", "In Progress", "Completed"],
+      enum: ["Pending", "In Progress", "Review", "Completed"],
       default: function () { return this.done ? "Completed" : "Pending"; },
       index: true,
     },
@@ -47,5 +52,9 @@ taskSchema.set("toJSON", {
     return ret;
   },
 });
+
+taskSchema.index({ teamId: 1, status: 1, dueDate: 1 });
+taskSchema.index({ assignedTo: 1, status: 1, dueDate: 1 });
+taskSchema.index({ projectId: 1, status: 1, dueDate: 1 });
 
 export default mongoose.model("Task", taskSchema);

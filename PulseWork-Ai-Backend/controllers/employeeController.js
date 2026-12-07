@@ -1,7 +1,6 @@
 import mongoose from "mongoose";
 import Employee from "../model/employee.js";
 import Task from "../model/Task.js";
-import Team from "../model/Team.js";
 import User from "../model/User.js";
 
 async function validateUserLink(userId, email, currentEmployeeId) {
@@ -29,9 +28,11 @@ export async function listEmployees(req, res) {
   ];
   if (department) filter.department = department;
   if (req.user.role === "admin" && status === "all") {
-    filter.status = { $in: ["active", "inactive"] };
+    filter.status = { $in: ["active", "inactive", "pending"] };
   } else if (req.user.role === "admin" && status === "inactive") {
     filter.status = "inactive";
+  } else if (req.user.role === "admin" && status === "pending") {
+    filter.status = "pending";
   } else {
     filter.status = "active";
   }
@@ -70,7 +71,6 @@ export async function updateEmployee(req, res) {
   if (!employee) return res.status(404).json({ message: "Employee not found" });
 
   const updates = { ...req.body };
-  const previousUserId = employee.userId;
   const changesUserLink = Object.hasOwn(updates, "userId");
   const targetUserId = changesUserLink ? updates.userId : employee.userId;
   if (targetUserId && (changesUserLink || Object.hasOwn(updates, "email"))) {
@@ -81,23 +81,9 @@ export async function updateEmployee(req, res) {
     updates.userId = undefined;
   }
   if (updates.designation) updates.role = updates.designation;
+  if (updates.status === "active") updates.onboardingStatus = "approved";
   Object.assign(employee, updates);
   await employee.save();
-  if (String(previousUserId || "") !== String(employee.userId || "")) {
-    const assignedTeams = await Task.distinct("teamId", { assignedTo: employee._id });
-    if (previousUserId) {
-      await Team.updateMany(
-        { _id: { $in: assignedTeams }, createdBy: { $ne: previousUserId } },
-        { $pull: { members: previousUserId } }
-      );
-    }
-    if (employee.userId) {
-      await Team.updateMany(
-        { _id: { $in: assignedTeams } },
-        { $addToSet: { members: employee.userId } }
-      );
-    }
-  }
   res.json({ employee });
 }
 

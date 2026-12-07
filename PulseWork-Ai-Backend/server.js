@@ -1,5 +1,8 @@
+import { createServer } from "node:http";
 import app from "./app.js";
 import { connectDB } from "./config/dbConfig.js";
+import { attachRealtimeServer } from "./services/realtime.js";
+import { startNotificationJobs } from "./jobs/notificationJobs.js";
 
 const PORT = process.env.PORT || 5000;
 
@@ -10,7 +13,10 @@ if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
 
 try {
   await connectDB();
-  app.listen(PORT, () => console.log(`PulseWork API running on http://localhost:${PORT}`));
+  const server = createServer(app);
+  attachRealtimeServer(server);
+  startNotificationJobs();
+  server.listen(PORT, () => console.log(`PulseWork API running on http://localhost:${PORT}`));
 } catch (err) {
   console.error("Could not start:", err.message);
   process.exit(1);

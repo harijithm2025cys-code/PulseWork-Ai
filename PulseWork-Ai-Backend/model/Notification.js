@@ -3,10 +3,22 @@ import mongoose from "mongoose";
 const notificationSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
-    taskId: { type: mongoose.Schema.Types.ObjectId, ref: "Task", required: true, index: true },
+    taskId: { type: mongoose.Schema.Types.ObjectId, ref: "Task", default: null, index: true },
     type: {
       type: String,
-      enum: ["task_assigned", "task_unassigned", "task_completed", "deadline_approaching", "task_overdue"],
+      enum: [
+        "task_assigned",
+        "task_unassigned",
+        "task_started",
+        "task_review_requested",
+        "task_completed",
+        "task_reopened",
+        "deadline_approaching",
+        "task_overdue",
+        "overdue_escalation",
+        "daily_digest",
+        "comment_mention",
+      ],
       required: true,
     },
     eventKey: { type: String, required: true, maxlength: 160 },

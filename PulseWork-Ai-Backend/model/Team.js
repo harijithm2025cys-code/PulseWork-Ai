@@ -10,13 +10,19 @@ const teamSchema = new mongoose.Schema(
       maxlength: 100,
       validate: { validator: isValidTimeZone, message: "Choose a valid IANA timezone" },
     },
-    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, unique: true },
+    reviewEnabled: { type: Boolean, default: false },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
     members: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+    memberRoles: [{
+      userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+      role: { type: String, enum: ["owner", "manager", "member"], required: true },
+    }],
   },
   { timestamps: true }
 );
 
 teamSchema.index({ members: 1 });
+teamSchema.index({ "memberRoles.userId": 1 });
 teamSchema.set("toJSON", {
   transform: (_doc, ret) => {
     ret.id = ret._id;

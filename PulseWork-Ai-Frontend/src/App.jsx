@@ -10,6 +10,7 @@ const Dashboard = lazy(() => import("./pages/Dashboard"));
 const AdminUsers = lazy(() => import("./pages/AdminUsers"));
 const EmployeeManagement = lazy(() => import("./pages/EmployeeManagement"));
 const ProjectPlanner = lazy(() => import("./pages/ProjectPlanner"));
+const Teams = lazy(() => import("./pages/Teams"));
 
 function ProtectedPage({ children, adminOnly = false }) {
   const session = getSession();
@@ -43,6 +44,7 @@ function App() {
           <Route path="/tasks/:taskId/edit" element={<ProtectedPage><TaskForm /></ProtectedPage>} />
           <Route path="/dashboard" element={<ProtectedPage><Dashboard /></ProtectedPage>} />
           <Route path="/ai/planner" element={<ProtectedPage><ProjectPlanner /></ProtectedPage>} />
+          <Route path="/teams" element={<ProtectedPage><Teams /></ProtectedPage>} />
           <Route path="/admin/users" element={<ProtectedPage adminOnly><AdminUsers /></ProtectedPage>} />
           <Route path="/admin/employees" element={<ProtectedPage adminOnly><EmployeeManagement /></ProtectedPage>} />
           <Route path="*" element={<Navigate to="/" replace />} />

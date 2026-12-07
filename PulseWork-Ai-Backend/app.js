@@ -11,6 +11,9 @@ import adminRouter from "./routes/adminRouter.js";
 import uploadRouter from "./routes/uploadRouter.js";
 import aiRouter from "./routes/aiRouter.js";
 import notificationRouter from "./routes/notificationRouter.js";
+import teamRouter from "./routes/teamRouter.js";
+import projectRouter from "./routes/projectRouter.js";
+import commentRouter from "./routes/commentRouter.js";
 import { notFound, errorHandler } from "./middleware/errorMiddleware.js";
 
 const app = express();
@@ -46,6 +49,9 @@ app.use("/api/admin", adminRouter);
 app.use("/api/uploads", uploadRouter);
 app.use("/api/ai", aiRouter);
 app.use("/api/notifications", notificationRouter);
+app.use("/api/teams", teamRouter);
+app.use("/api/projects", projectRouter);
+app.use("/api/tasks", commentRouter);
 
 app.use(notFound);
 app.use(errorHandler);

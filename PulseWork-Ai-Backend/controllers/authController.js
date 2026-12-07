@@ -2,10 +2,13 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { randomUUID } from "node:crypto";
 import User from "../model/User.js";
+import Employee from "../model/employee.js";
 import { deleteCloudinaryAsset, uploadToCloudinary } from "../services/cloudinaryStorage.js";
 import { logSecurityEvent } from "../services/securityLog.js";
 import { revokeAccessToken } from "../services/tokenRevocation.js";
 import { JWT_AUDIENCE, JWT_ISSUER } from "../config/jwtConfig.js";
+import { disconnectUserSockets } from "../services/realtime.js";
+import { withTransaction } from "../services/transactions.js";
 
 const configuredBcryptCost = Number.parseInt(process.env.BCRYPT_COST || "12", 10);
 const BCRYPT_COST = Number.isFinite(configuredBcryptCost)
@@ -30,9 +33,40 @@ const dummyHash = bcrypt.hashSync("not-a-real-password", BCRYPT_COST);
 // POST /api/auth/register
 export async function register(req, res) {
   const { name, email, password } = req.body;
-  if (await User.exists({ email })) return res.status(409).json({ message: "An account with this email already exists", errors: { email: "Email already registered" } });
-
-  const user = await User.create({ name, email, password: await bcrypt.hash(password, BCRYPT_COST) });
+  let user;
+  try {
+    const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
+    await withTransaction(async (session) => {
+      user = await User.create({ name, email, password: passwordHash }, { session });
+      const employee = await Employee.findOne({ email }).session(session);
+      if (employee) {
+        if (employee.userId && String(employee.userId) !== String(user._id)) {
+          throw Object.assign(new Error("This employee is linked to another account"), { status: 409 });
+        }
+        employee.userId = user._id;
+        await employee.save({ session });
+      } else {
+        await Employee.create({
+          name,
+          email,
+          role: "Member",
+          designation: "Member",
+          department: "General",
+          status: "inactive",
+          onboardingStatus: "pending",
+          userId: user._id,
+        }, { session });
+      }
+    });
+  } catch (error) {
+    if (error.status === 409 || error.code === 11000) {
+      return res.status(409).json({
+        message: "An account with this email already exists",
+        errors: { email: "Email already registered" },
+      });
+    }
+    throw error;
+  }
   res.status(201).json({ user, token: createAccessToken(user) });
 }
 
@@ -55,6 +89,7 @@ export async function logout(req, res) {
     ...req.auth,
     userId: req.user.id,
   });
+  disconnectUserSockets(req.user.id);
   res.json({ message: "Logged out. Access token revoked." });
 }
 

@@ -3,6 +3,7 @@ const API_URL = (import.meta.env.VITE_API_URL || defaultApiUrl).replace(/\/$/, "
 const SESSION_KEY = "pulsework-session";
 
 export const getApiUrl = (path) => `${API_URL}${path}`;
+export const getSocketUrl = () => API_URL.replace(/\/api$/, "");
 
 export function getSession() {
   const saved = localStorage.getItem(SESSION_KEY);
@@ -23,10 +24,12 @@ export function getSession() {
 
 export function saveSession(session) {
   localStorage.setItem(SESSION_KEY, JSON.stringify({ user: session.user, token: session.token }));
+  window.dispatchEvent(new Event("pulsework:session-changed"));
 }
 
 export function clearSession() {
   localStorage.removeItem(SESSION_KEY);
+  window.dispatchEvent(new Event("pulsework:session-changed"));
 }
 
 export async function apiRequest(path, { auth = true, ...options } = {}) {

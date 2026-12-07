@@ -6,7 +6,8 @@ import DashboardLayout from "@/components/DashboardLayout";
 import FileUploads from "@/components/FileUploads";
 import NotificationCenter from "@/components/NotificationCenter";
 import StatCard from "@/components/StatCard";
-import { apiBlob, getSession } from "@/data/api";
+import TeamInsights from "@/components/TeamInsights";
+import { apiBlob, apiRequest, getSession } from "@/data/api";
 import { useTasks, todayStr, formatDate } from "@/data/useTasks";
 import { btn, card, heading } from "@/theme";
 
@@ -16,12 +17,19 @@ const badge = {
   Medium: "bg-amber-500/15 text-amber-300",
   High: "bg-red-500/15 text-red-300",
 };
-const statuses = ["Pending", "In Progress", "Completed"];
+const statuses = ["Pending", "In Progress", "Review", "Completed"];
 const statusBadge = {
   Pending: "text-mist/70",
   "In Progress": "text-amber-300",
+  Review: "text-violet-300",
   Completed: "text-emerald-300",
 };
+const allowedNextStatuses = (status, reviewEnabled) => ({
+  Pending: ["Pending", "In Progress"],
+  "In Progress": ["In Progress", reviewEnabled ? "Review" : "Completed"],
+  Review: ["Review", "Completed"],
+  Completed: ["Completed", "In Progress"],
+}[status] || ["Pending"]);
 
 function TaskImage({ path, title }) {
   const [src, setSrc] = useState("");
@@ -67,10 +75,20 @@ function Dashboard() {
   const session = getSession();
   const isAdmin = session?.user?.role === "admin";
   const [scope, setScope] = useState(isAdmin ? "team" : "mine");
+  const [teams, setTeams] = useState([]);
+  const [teamError, setTeamError] = useState("");
   const { tasks, loading, error, updateTaskStatus, deleteTask } = useTasks(scope);
   const [filter, setFilter] = useState("All");
   const today = todayStr();
   const userName = session?.user?.name || "there";
+
+  useEffect(() => {
+    let active = true;
+    apiRequest("/teams")
+      .then(({ teams: results }) => { if (active) setTeams(results); })
+      .catch((requestError) => { if (active) setTeamError(requestError.message); });
+    return () => { active = false; };
+  }, []);
 
   const total = tasks.length;
   const completed = tasks.filter((task) => task.status === "Completed" || task.done).length;
@@ -94,7 +112,11 @@ function Dashboard() {
     { id: "mine", label: "My Tasks" },
     { id: "created", label: "Created By Me" },
     { id: "assigned", label: "Assigned Tasks" },
-    ...(isAdmin ? [{ id: "team", label: "All Team Tasks" }] : []),
+    ...(isAdmin || teams.some((team) => team.createdBy === session?.user?.id
+      || team.memberRoles?.some((member) => member.userId === session?.user?.id
+        && ["owner", "manager"].includes(member.role)))
+      ? [{ id: "team", label: "All Team Tasks" }]
+      : []),
   ];
   const currentScope = scopes.find((item) => item.id === scope)?.label || "My Tasks";
 
@@ -138,6 +160,7 @@ function Dashboard() {
           </div>
 
           {error && <p role="alert" className="mb-4 rounded-xl bg-red-500/10 p-3 text-sm text-red-300">{error}</p>}
+          {teamError && <p role="alert" className="mb-4 rounded-xl bg-red-500/10 p-3 text-sm text-red-300">{teamError}</p>}
           {loading ? (
             <p className="py-12 text-center text-mist/50">Loading tasks...</p>
           ) : shown.length === 0 ? (
@@ -147,7 +170,14 @@ function Dashboard() {
             </div>
           ) : (
             <ul className="space-y-3">
-              {shown.map((t, i) => (
+              {shown.map((t, i) => {
+                const taskTeam = teams.find((team) => team.id === t.teamId);
+                const canManageTask = isAdmin
+                  || t.createdBy === session?.user?.id
+                  || taskTeam?.createdBy === session?.user?.id
+                  || taskTeam?.memberRoles?.some((member) => member.userId === session?.user?.id
+                    && ["owner", "manager"].includes(member.role));
+                return (
                 <motion.li key={t.id} layout initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }}
                   className="flex items-center gap-4 rounded-2xl border border-mist/10 bg-ink-deep/60 p-4">
 
@@ -175,17 +205,21 @@ function Dashboard() {
                     <span className="sr-only">Status for {t.title}</span>
                     <select value={t.status || (t.done ? "Completed" : "Pending")} onChange={(event) => updateTaskStatus(t.id, event.target.value)}
                       className="max-w-32 rounded-lg border border-mist/10 bg-ink px-2 py-2 text-xs">
-                      {statuses.map((status) => <option key={status} value={status}>{status}</option>)}
+                      {allowedNextStatuses(t.status || (t.done ? "Completed" : "Pending"),
+                        teams.find((team) => team.id === t.teamId)?.reviewEnabled).map((status) => (
+                        <option key={status} value={status}>{status}</option>
+                      ))}
                     </select>
                   </label>
-                  {(isAdmin || t.createdBy === session?.user?.id) && (
+                  {canManageTask && (
                     <>
                       <Link to={`/tasks/${t.id}/edit`} aria-label={`Edit ${t.title}`} className="text-mist/40 hover:text-mist"><Pencil size={16} /></Link>
                       <button onClick={() => deleteTask(t.id)} aria-label={`Delete ${t.title}`} className="text-mist/40 hover:text-red-400"><Trash2 size={16} /></button>
                     </>
                   )}
                 </motion.li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </section>
@@ -217,6 +251,7 @@ function Dashboard() {
           </section>
 
           <NotificationCenter />
+          <TeamInsights />
 
           <section className={`${card} p-6`}>
             <h2 className={`mb-4 text-lg font-semibold ${heading}`}>Team workload</h2>

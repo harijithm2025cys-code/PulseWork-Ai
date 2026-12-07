@@ -1,33 +1,56 @@
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/data/api";
 import { card, heading } from "@/theme";
+import { useRealtime } from "@/context/useRealtime";
 
 function NotificationCenter() {
+  const { socket, connectionVersion, refreshUnreadCount } = useRealtime();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let active = true;
-    apiRequest("/notifications")
-      .then(({ notifications: results }) => { if (active) setNotifications(results); })
-      .catch((requestError) => { if (active) setError(requestError.message); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, []);
+    const fetchNotifications = async () => {
+      try {
+        const { notifications: results } = await apiRequest("/notifications");
+        if (active) setNotifications(results);
+      } catch (requestError) {
+        if (active) setError(requestError.message);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    const onNewNotification = (notification) => {
+      setNotifications((current) => [
+        notification,
+        ...current.filter((item) => item.id !== notification.id),
+      ].slice(0, 50));
+    };
+    fetchNotifications().then(() => {
+      if (!active || !socket) return;
+      socket.on("notification:new", onNewNotification);
+      if (socket.connected) fetchNotifications();
+    });
+    return () => {
+      active = false;
+      socket?.off("notification:new", onNewNotification);
+    };
+  }, [socket, connectionVersion]);
 
   const markRead = async (id) => {
     setError("");
     try {
       const { notification } = await apiRequest(`/notifications/${id}/read`, { method: "PATCH", body: JSON.stringify({}) });
       setNotifications((current) => current.map((item) => item.id === id ? notification : item));
+      await refreshUnreadCount();
     } catch (requestError) {
       setError(requestError.message);
     }
   };
 
   return (
-    <section className={`${card} p-6`}>
+    <section id="notifications" className={`${card} p-6`}>
       <h2 className={`mb-4 text-lg font-semibold ${heading}`}>Notifications</h2>
       {error && <p role="alert" className="mb-3 text-sm text-red-300">{error}</p>}
       {loading ? <p className="text-sm text-mist/50">Loading notifications...</p> : notifications.length === 0 ? (

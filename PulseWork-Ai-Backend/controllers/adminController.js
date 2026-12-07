@@ -1,4 +1,5 @@
 import User from "../model/User.js";
+import { disconnectUserSockets } from "../services/realtime.js";
 
 export async function listUsers(_req, res) {
   const users = await User.find().sort({ createdAt: -1 });
@@ -22,6 +23,7 @@ export async function updateUserRole(req, res) {
 
   user.role = req.body.role;
   await user.save();
+  disconnectUserSockets(user.id);
   res.json({ user });
 }
 
@@ -42,5 +44,6 @@ export async function updateUserStatus(req, res) {
 
   user.isActive = isActive;
   await user.save();
+  if (!isActive) disconnectUserSockets(user.id);
   res.json({ user });
 }
