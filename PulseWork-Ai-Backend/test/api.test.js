@@ -9,7 +9,9 @@ import Team from "../model/Team.js";
 import Employee from "../model/employee.js";
 import File from "../model/File.js";
 import Notification from "../model/Notification.js";
+import RevokedToken from "../model/RevokedToken.js";
 import { registerSchema } from "../validators/schemas.js";
+import { hashAccessToken } from "../services/tokenRevocation.js";
 
 process.env.JWT_SECRET = "test_secret_test_secret_test_secret_123";
 process.env.CORS_ORIGINS = "http://localhost:5173";
@@ -18,8 +20,11 @@ const { default: app } = await import("../app.js");
 
 let server, base, token;
 const originalUserFindById = User.findById;
-const csrfToken = "csrf-test-token";
+const originalRevokedTokenExists = RevokedToken.exists;
+const originalRevokedTokenUpdateOne = RevokedToken.updateOne;
 before(async () => {
+  RevokedToken.exists = async () => null;
+  RevokedToken.updateOne = async () => ({ acknowledged: true });
   User.findById = (id) => ({
     select: async () => ({
       id: String(id),
@@ -35,6 +40,8 @@ before(async () => {
 });
 after(async () => {
   User.findById = originalUserFindById;
+  RevokedToken.exists = originalRevokedTokenExists;
+  RevokedToken.updateOne = originalRevokedTokenUpdateOne;
   await new Promise((resolve) => server.close(resolve));
 });
 
@@ -43,14 +50,11 @@ const json = (body, auth = false) => ({
   method: "POST",
   headers: {
     "Content-Type": "application/json",
-    ...(auth && { Cookie: `token=${token}; csrfToken=${csrfToken}`, "x-csrf-token": csrfToken }),
+    ...(auth && { Authorization: `Bearer ${token}` }),
   },
   body: JSON.stringify(body),
 });
-const authHeaders = (csrf = false) => ({
-  Cookie: `token=${token}${csrf ? `; csrfToken=${csrfToken}` : ""}`,
-  ...(csrf && { "x-csrf-token": csrfToken }),
-});
+const authHeaders = () => ({ Authorization: `Bearer ${token}` });
 
 test("health check works", async () => {
   const res = await call("/api/health");
@@ -74,17 +78,34 @@ test("tasks need a token (401)", async () => {
   assert.equal((await call("/api/uploads")).status, 401);
 });
 
-test("no cookie gives 401", async () => {
+test("requests without a bearer token give 401; cookie tokens are not accepted", async () => {
   const res = await call("/api/tasks");
   assert.equal(res.status, 401);
-  const bearerOnly = await call("/api/tasks", { headers: { Authorization: `Bearer ${token}` } });
-  assert.equal(bearerOnly.status, 401);
+  const cookieOnly = await call("/api/admin/users", { headers: { Cookie: `token=${token}` } });
+  assert.equal(cookieOnly.status, 401);
+  const bearerOnly = await call("/api/admin/users", { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(bearerOnly.status, 403);
 });
 
 test("an expired token gives 401", async () => {
   const expiredToken = jwt.sign({ sub: "64b000000000000000000001", role: "user" }, process.env.JWT_SECRET, { expiresIn: -1 });
-  const res = await call("/api/tasks", { headers: { Cookie: `token=${expiredToken}` } });
+  const res = await call("/api/tasks", { headers: { Authorization: `Bearer ${expiredToken}` } });
   assert.equal(res.status, 401);
+});
+
+test("malformed and non-expiring tokens give 401", async () => {
+  const malformedResponse = await call("/api/tasks", {
+    headers: { Authorization: "Bearer not-a-jwt" },
+  });
+  const noExpiryToken = jwt.sign(
+    { sub: "64b000000000000000000001", role: "user" },
+    process.env.JWT_SECRET
+  );
+  const noExpiryResponse = await call("/api/tasks", {
+    headers: { Authorization: `Bearer ${noExpiryToken}` },
+  });
+  assert.equal(malformedResponse.status, 401);
+  assert.equal(noExpiryResponse.status, 401);
 });
 
 test("a token signed with a different algorithm gives 401", async () => {
@@ -93,19 +114,19 @@ test("a token signed with a different algorithm gives 401", async () => {
     process.env.JWT_SECRET,
     { algorithm: "HS384", expiresIn: "1h" }
   );
-  const res = await call("/api/tasks", { headers: { Cookie: `token=${differentAlgorithmToken}` } });
+  const res = await call("/api/tasks", { headers: { Authorization: `Bearer ${differentAlgorithmToken}` } });
   assert.equal(res.status, 401);
 });
 
 test("a token signed with none gives 401", async () => {
   const noneToken = jwt.sign({ sub: "64b000000000000000000001", role: "user" }, null, { algorithm: "none", expiresIn: "1h" });
-  const res = await call("/api/tasks", { headers: { Cookie: `token=${noneToken}` } });
+  const res = await call("/api/tasks", { headers: { Authorization: `Bearer ${noneToken}` } });
   assert.equal(res.status, 401);
 });
 
 test("a token without a valid role or subject is rejected (401)", async () => {
   const rolelessToken = jwt.sign({ id: "64b000000000000000000001" }, process.env.JWT_SECRET, { expiresIn: "1h" });
-  const res = await call("/api/tasks", { headers: { Cookie: `token=${rolelessToken}` } });
+  const res = await call("/api/tasks", { headers: { Authorization: `Bearer ${rolelessToken}` } });
   assert.equal(res.status, 401);
 });
 
@@ -115,7 +136,7 @@ test("a token with an unknown role gets 401", async () => {
     process.env.JWT_SECRET,
     { expiresIn: "1h" }
   );
-  const res = await call("/api/admin/users", { headers: { Cookie: `token=${unknownRoleToken}` } });
+  const res = await call("/api/admin/users", { headers: { Authorization: `Bearer ${unknownRoleToken}` } });
   assert.equal(res.status, 401);
 });
 
@@ -151,9 +172,9 @@ test("disabled accounts are rejected and stale admin claims do not grant admin a
         isActive: String(id) !== "64b000000000000000000001",
       }),
     });
-    const disabledResponse = await call("/api/tasks", { headers: { Cookie: `token=${disabledToken}` } });
+    const disabledResponse = await call("/api/tasks", { headers: { Authorization: `Bearer ${disabledToken}` } });
     assert.equal(disabledResponse.status, 401);
-    const demotedResponse = await call("/api/admin/users", { headers: { Cookie: `token=${staleAdminToken}` } });
+    const demotedResponse = await call("/api/admin/users", { headers: { Authorization: `Bearer ${staleAdminToken}` } });
     assert.equal(demotedResponse.status, 403);
   } finally {
     User.findById = originalFindById;
@@ -193,8 +214,7 @@ test("an admin passes admin-only permission checks", async () => {
   );
   User.findById = () => ({ select: async () => ({ role: "admin" }) });
   const headers = {
-    Cookie: `token=${adminToken}; csrfToken=${csrfToken}`,
-    "x-csrf-token": csrfToken,
+    Authorization: `Bearer ${adminToken}`,
     "Content-Type": "application/json",
   };
 
@@ -236,8 +256,7 @@ test("admin can create an employee linked to an existing account", async () => {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Cookie: `token=${adminToken}; csrfToken=${csrfToken}`,
-        "x-csrf-token": csrfToken,
+        Authorization: `Bearer ${adminToken}`,
       },
       body: JSON.stringify({
         name: "Arun",
@@ -304,8 +323,7 @@ test("employee sees assigned tasks and can update only task status", async () =>
     };
   };
   const headers = {
-    Cookie: `token=${token}; csrfToken=${csrfToken}`,
-    "x-csrf-token": csrfToken,
+    Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",
   };
 
@@ -418,8 +436,7 @@ test("notification reads and updates are scoped to the current user", async () =
     return null;
   };
   const headers = {
-    Cookie: `token=${token}; csrfToken=${csrfToken}`,
-    "x-csrf-token": csrfToken,
+    Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",
   };
 
@@ -487,10 +504,7 @@ test("employee deletion preserves assigned-task history by deactivating the empl
   try {
     const response = await call(`/api/employees/${employee._id}`, {
       method: "DELETE",
-      headers: {
-        Cookie: `token=${adminToken}; csrfToken=${csrfToken}`,
-        "x-csrf-token": csrfToken,
-      },
+      headers: { Authorization: `Bearer ${adminToken}` },
     });
     assert.equal(response.status, 200);
     assert.equal(employee.status, "inactive");
@@ -540,7 +554,7 @@ test("register rejects passwords exceeding 72 UTF-8 bytes", async () => {
   assert.equal(body.errors.password, "Password must be 72 bytes or fewer");
 });
 
-test("register sets auth and readable CSRF cookies without returning a token", async () => {
+test("register returns a bearer token without setting cookies", async () => {
   const originalExists = User.exists;
   const originalCreate = User.create;
   User.exists = async () => false;
@@ -562,11 +576,9 @@ test("register sets auth and readable CSRF cookies without returning a token", a
     }));
     assert.equal(response.status, 201);
     const body = await response.json();
-    assert.deepEqual(Object.keys(body), ["user"]);
-
-    const setCookies = response.headers.getSetCookie();
-    assert.ok(setCookies.some((value) => value.startsWith("token=") && /HttpOnly/i.test(value)));
-    assert.ok(setCookies.some((value) => value.startsWith("csrfToken=") && !/HttpOnly/i.test(value)));
+    assert.deepEqual(Object.keys(body).sort(), ["token", "user"]);
+    assert.equal(jwt.verify(body.token, process.env.JWT_SECRET).sub, "64b000000000000000000003");
+    assert.deepEqual(response.headers.getSetCookie(), []);
   } finally {
     User.exists = originalExists;
     User.create = originalCreate;
@@ -578,8 +590,10 @@ test("login rejects bad input (400)", async () => {
   assert.equal(res.status, 400);
 });
 
-test("login sets auth and CSRF cookies without returning a token; logout clears auth cookie", async () => {
+test("logout revokes only its token across protected endpoints", async () => {
   const originalFindOne = User.findOne;
+  const originalExists = RevokedToken.exists;
+  const originalUpdateOne = RevokedToken.updateOne;
   const mockUser = {
     id: "64b000000000000000000002",
     role: "user",
@@ -587,57 +601,111 @@ test("login sets auth and CSRF cookies without returning a token; logout clears 
     name: "Login User",
     password: bcrypt.hashSync("StrongPass123", 12),
   };
+  const revoked = new Map();
   User.findOne = () => ({ select: async () => mockUser });
+  RevokedToken.exists = async ({ tokenHash }) => revoked.has(tokenHash) ? { tokenHash } : null;
+  RevokedToken.updateOne = async (filter, update, options) => {
+    assert.equal(options.upsert, true);
+    revoked.set(filter.tokenHash, update.$setOnInsert);
+    return { acknowledged: true };
+  };
 
   try {
     const loginResponse = await call("/api/auth/login", json({ email: mockUser.email, password: "StrongPass123" }));
     assert.equal(loginResponse.status, 200);
     const loginBody = await loginResponse.json();
-    assert.deepEqual(Object.keys(loginBody), ["user"]);
-    assert.equal("token" in loginBody, false);
+    assert.deepEqual(Object.keys(loginBody).sort(), ["token", "user"]);
+    const loginPayload = jwt.verify(loginBody.token, process.env.JWT_SECRET);
+    assert.equal(loginPayload.sub, mockUser.id);
+    assert.ok(loginPayload.jti);
+    assert.deepEqual(loginResponse.headers.getSetCookie(), []);
 
-    const setCookies = loginResponse.headers.getSetCookie();
-    const authCookie = setCookies.find((value) => value.startsWith("token="));
-    const csrfCookie = setCookies.find((value) => value.startsWith("csrfToken="));
-    assert.ok(authCookie);
-    assert.match(authCookie, /HttpOnly/i);
-    assert.match(authCookie, /SameSite=Strict/i);
-    assert.match(authCookie, /Max-Age=900/i);
-    assert.ok(csrfCookie);
-    const authToken = authCookie.match(/^token=([^;]+)/)[1];
-    const csrfValue = csrfCookie.match(/^csrfToken=([^;]+)/)[1];
+    const secondUserToken = jwt.sign(
+      { sub: "64b000000000000000000003", role: "user" },
+      process.env.JWT_SECRET,
+      { expiresIn: "1h" }
+    );
+    const profileBeforeLogout = await call("/api/auth/me", {
+      headers: { Authorization: `Bearer ${loginBody.token}` },
+    });
+    assert.equal(profileBeforeLogout.status, 200);
 
     const logoutResponse = await call("/api/auth/logout", {
       method: "POST",
-      headers: {
-        Cookie: `token=${authToken}; csrfToken=${csrfValue}`,
-        "x-csrf-token": csrfValue,
-      },
+      headers: { Authorization: `Bearer ${loginBody.token}` },
     });
     assert.equal(logoutResponse.status, 200);
-    const clearedCookies = logoutResponse.headers.getSetCookie();
-    assert.ok(clearedCookies.some((value) => /^token=;/.test(value) && /Expires=Thu, 01 Jan 1970/i.test(value)));
+    assert.deepEqual(await logoutResponse.json(), {
+      message: "Logged out. Access token revoked.",
+    });
+
+    const repeatedLogoutResponse = await call("/api/auth/logout", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${loginBody.token}` },
+    });
+    assert.equal(repeatedLogoutResponse.status, 401);
+
+    const storedRecord = revoked.get(hashAccessToken(loginBody.token));
+    assert.ok(storedRecord);
+    assert.equal(storedRecord.userId, mockUser.id);
+    assert.equal(storedRecord.expiresAt.getTime(), loginPayload.exp * 1000);
+    assert.equal(JSON.stringify(storedRecord).includes(loginBody.token), false);
+
+    for (const path of ["/api/auth/me", "/api/tasks?scope=mine", "/api/admin/users"]) {
+      const reusedTokenResponse = await call(path, {
+        headers: { Authorization: `Bearer ${loginBody.token}` },
+      });
+      assert.equal(reusedTokenResponse.status, 401, `${path} should reject a revoked token`);
+    }
+
+    const independentSessionResponse = await call("/api/auth/me", {
+      headers: { Authorization: `Bearer ${secondUserToken}` },
+    });
+    assert.equal(independentSessionResponse.status, 200);
+
+    const newLoginResponse = await call("/api/auth/login", json({ email: mockUser.email, password: "StrongPass123" }));
+    assert.equal(newLoginResponse.status, 200);
+    const newToken = (await newLoginResponse.json()).token;
+    assert.notEqual(newToken, loginBody.token);
+    assert.equal((await call("/api/auth/me", {
+      headers: { Authorization: `Bearer ${newToken}` },
+    })).status, 200);
   } finally {
     User.findOne = originalFindOne;
+    RevokedToken.exists = originalExists;
+    RevokedToken.updateOne = originalUpdateOne;
   }
 });
 
-test("state-changing requests without x-csrf-token give 403", async () => {
-  const res = await call("/api/tasks", {
-    method: "POST",
-    headers: { Cookie: `token=${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({}),
-  });
-  assert.equal(res.status, 403);
+test("revocation storage failures reject protected requests", async () => {
+  const originalExists = RevokedToken.exists;
+  RevokedToken.exists = async () => {
+    throw new Error("database unavailable");
+  };
+  try {
+    const response = await call("/api/tasks", { headers: authHeaders() });
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { message: "Authentication service unavailable" });
+  } finally {
+    RevokedToken.exists = originalExists;
+  }
 });
 
-test("CSRF accepts the configured frontend loopback alias", async () => {
+test("state-changing requests accept bearer authentication without a CSRF token", async () => {
+  const res = await call("/api/tasks", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(res.status, 400);
+});
+
+test("state-changing requests from the configured frontend accept bearer auth", async () => {
   const res = await call("/api/tasks", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Cookie: `token=${token}; csrfToken=${csrfToken}`,
-      "x-csrf-token": csrfToken,
+      Authorization: `Bearer ${token}`,
       Origin: "http://127.0.0.1:5173",
     },
     body: JSON.stringify({}),
@@ -645,20 +713,27 @@ test("CSRF accepts the configured frontend loopback alias", async () => {
   assert.equal(res.status, 400);
 });
 
-test("AI description requires authentication and CSRF protection", async () => {
-  const unauthenticated = await call("/api/ai/task-description", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title: "Prepare project outline" }),
-  });
-  assert.equal(unauthenticated.status, 401);
+test("AI description requires bearer authentication", async () => {
+  const originalApiKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  try {
+    const unauthenticated = await call("/api/ai/task-description", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Prepare project outline" }),
+    });
+    assert.equal(unauthenticated.status, 401);
 
-  const missingCsrf = await call("/api/ai/task-description", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Cookie: `token=${token}` },
-    body: JSON.stringify({ title: "Prepare project outline" }),
-  });
-  assert.equal(missingCsrf.status, 403);
+    const authenticated = await call("/api/ai/task-description", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ title: "Prepare project outline" }),
+    });
+    assert.equal(authenticated.status, 503);
+  } finally {
+    if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = originalApiKey;
+  }
 });
 
 test("AI description returns a clear response when Gemini is not configured", async () => {
@@ -669,8 +744,7 @@ test("AI description returns a clear response when Gemini is not configured", as
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Cookie: `token=${token}; csrfToken=${csrfToken}`,
-        "x-csrf-token": csrfToken,
+        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ title: "Prepare project outline" }),
     });
@@ -702,8 +776,7 @@ test("AI description calls Gemini with the server key and returns generated text
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Cookie: `token=${token}; csrfToken=${csrfToken}`,
-        "x-csrf-token": csrfToken,
+        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ title: "Prepare project outline", context: "Include milestones" }),
     });
@@ -818,8 +891,7 @@ test("task reads and mutations are scoped to the authenticated user", async () =
     return null;
   };
   const headers = {
-    Cookie: `token=${token}; csrfToken=${csrfToken}`,
-    "x-csrf-token": csrfToken,
+    Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",
   };
 
@@ -866,7 +938,7 @@ test("task image upload rejects a disallowed file type (400)", async () => {
 test("profile photo upload requires authentication", async () => {
   const res = await call("/api/auth/profile-photo", {
     method: "PUT",
-    headers: { Cookie: `csrfToken=${csrfToken}`, "x-csrf-token": csrfToken },
+    headers: {},
     body: new FormData(),
   });
   assert.equal(res.status, 401);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { apiRequest, getApiUrl } from "@/data/api";
+import { apiBlob, apiRequest } from "@/data/api";
 import { card, heading } from "@/theme";
 
 function FileUploads() {
@@ -54,6 +54,21 @@ function FileUploads() {
     }
   };
 
+  const download = async (file) => {
+    setError("");
+    try {
+      const blob = await apiBlob(`/uploads/${file.id}/download`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = file.originalName;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  };
+
   return (
     <section className={`${card} mt-6 p-6`}>
       <h2 className={`mb-4 text-lg font-semibold ${heading}`}>My files</h2>
@@ -75,7 +90,7 @@ function FileUploads() {
             <li key={file.id} className="flex items-center justify-between gap-3 py-3 text-sm">
               <span className="min-w-0 truncate">{file.originalName}</span>
               <div className="flex shrink-0 gap-3">
-                <a href={getApiUrl(`/uploads/${file.id}/download`)} target="_blank" rel="noreferrer" className="text-mist/70 hover:text-mist">Open</a>
+                <button type="button" onClick={() => download(file)} className="text-mist/70 hover:text-mist">Download</button>
                 <button type="button" onClick={() => remove(file.id)} className="text-red-300 hover:text-red-200">Delete</button>
               </div>
             </li>

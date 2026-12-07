@@ -1,18 +1,18 @@
 # PulseWork AI
 
-PulseWork AI is a project and workforce task manager with secure cookie authentication, employee assignment, team-scoped task visibility, file storage, in-app notifications, and optional Gemini-assisted planning.
+PulseWork AI is a project and workforce task manager with JWT bearer authentication, employee assignment, team-scoped task visibility, file storage, in-app notifications, and optional Gemini-assisted planning.
 
 ## Technology
 
 - Node.js 22, Express 5 (ES modules)
 - MongoDB with Mongoose
-- Zod 4 validation, bcryptjs password hashing, HS256 JWT cookies
+- Zod 4 validation, bcryptjs password hashing, HS256 JWT bearer tokens
 - React, Vite, Tailwind CSS frontend
 - Cloudinary uploads and optional Gemini AI
 
 ## Features
 
-- Cookie-based login/register/logout, CSRF protection, role checks, and immediate account disable/role-change enforcement.
+- Bearer-token login/register/logout, role checks, and immediate account disable/role-change enforcement.
 - Roles remain `user` and `admin`; new registrations are `user`.
 - Employee records can link to one existing User account. Only active employees linked to active accounts can receive tasks.
 - Tasks reference Employee, User, and Team documents. Team membership is created from the manager and assigned employee; task IDs cannot grant access outside the caller's team and task ownership.
@@ -38,7 +38,6 @@ Set values in `.env`:
 | `MONGODB_TEST_URI` | Optional isolated test DB; database name must end in `_test` |
 | `JWT_SECRET` | Random secret of at least 32 characters |
 | `BCRYPT_COST` | bcrypt work factor; defaults to 12 and is clamped to at least 10 |
-| `COOKIE_SAMESITE` | `strict`, `lax`, or `none`; defaults to `strict` |
 | `CORS_ORIGINS` | Comma-separated allowed frontend origins |
 | `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name |
 | `CLOUDINARY_API_KEY` | Cloudinary API key |
@@ -101,7 +100,18 @@ For unresolved assignments, link the employee to the correct account in Employee
 
 ## API overview
 
-Login and registration set an HTTP-only `token` cookie and a readable `csrfToken` cookie. State-changing requests require `x-csrf-token` to match the CSRF cookie. Browser requests must include credentials.
+Registration and login return `{ "user": ..., "token": "..." }`. The signed HS256 access token expires after 15 minutes. Send it on every protected request as `Authorization: Bearer <token>`; the API does not authenticate from cookies. No CSRF token is needed because authentication is not cookie-based. The browser frontend stores the token in local storage, which is accessible to JavaScript; use HTTPS in production and protect the app against XSS.
+
+The backend checks the user’s current database role and active status on each request, so role changes and account disabling take effect immediately. Logout revokes the presented access token by storing its SHA-256 fingerprint and expiration in MongoDB; revoked tokens are rejected by the shared authentication middleware. MongoDB’s TTL index automatically removes expired revocation records. Separate logins receive unique token IDs, so revoking one session does not revoke another.
+
+### Postman authentication demo
+
+1. Send `POST {{baseUrl}}/auth/login` with a JSON body containing `email` and `password` (or register with `POST {{baseUrl}}/auth/register`).
+2. Copy the `token` value from the JSON response.
+3. For each protected request, open **Authorization**, choose **Bearer Token**, and paste the token. For example, `GET {{baseUrl}}/auth/me` should return **200**.
+4. Send `POST {{baseUrl}}/auth/logout` with the same Bearer Token; expect **200**. Reuse that token on `GET {{baseUrl}}/auth/me` or another protected route; expect **401**. A new login issues a new token. Use a regular user token for `GET {{baseUrl}}/admin/users`: expect **403**. With an admin token, expect **200**.
+
+Set `baseUrl` to `http://localhost:5000/api`. Do not add a `Cookie` header or `x-csrf-token`.
 
 | Method and path | Purpose |
 |---|---|
@@ -158,10 +168,10 @@ npm --prefix ../PulseWork-Ai-Frontend run build
 ```text
 config/       database, CORS, Cloudinary, permissions and security headers
 controllers/  auth, task, employee, upload, AI and notification endpoints
-middleware/   auth, authorization, CSRF, validation, upload and errors
+middleware/   auth, authorization, validation, upload and errors
 model/        User, Employee, Team, Task, File and Notification schemas
 routes/       API route registration
-services/     AI provider, Cloudinary storage, cookies, notifications and logs
+services/     AI provider, Cloudinary storage, notifications and logs
 scripts/      database checks and guarded migrations
 test/         node:test API and DB-connectivity tests
 validators/   Zod request and generated-output schemas

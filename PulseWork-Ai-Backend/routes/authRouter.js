@@ -6,7 +6,6 @@ import requireAuth from "../middleware/authMiddleware.js";
 import { imageUpload } from "../middleware/uploadMiddleware.js";
 import { registerSchema, loginSchema } from "../validators/schemas.js";
 import { logSecurityEvent } from "../services/securityLog.js";
-import csrfProtect from "../middleware/csrfProtect.js";
 
 const router = Router();
 
@@ -27,8 +26,8 @@ const loginLimiter = createLimiter();
 
 router.post("/register", registerLimiter, validate(registerSchema), register);
 router.post("/login", loginLimiter, validate(loginSchema), login);
-router.post("/logout", requireAuth, csrfProtect, logout);
+router.post("/logout", requireAuth, logout);
 router.get("/me", requireAuth, me);
-router.put("/profile-photo", requireAuth, csrfProtect, imageUpload.single("image"), updateProfilePhoto);
+router.put("/profile-photo", requireAuth, imageUpload.single("image"), updateProfilePhoto);
 
 export default router;

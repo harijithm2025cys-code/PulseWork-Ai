@@ -3,7 +3,6 @@ import rateLimit from "express-rate-limit";
 import { generateProjectPlan, generateTaskDescription } from "../controllers/aiController.js";
 import requireAuth from "../middleware/authMiddleware.js";
 import { authorize } from "../middleware/authorize.js";
-import csrfProtect from "../middleware/csrfProtect.js";
 import validate from "../middleware/validate.js";
 import { taskDescriptionSchema } from "../validators/schemas.js";
 import { projectPlanRequestSchema } from "../validators/schemas.js";
@@ -26,7 +25,6 @@ router.post(
   "/task-description",
   requireAuth,
   authorize("ai:use"),
-  csrfProtect,
   aiLimiter,
   validate(taskDescriptionSchema),
   generateTaskDescription
@@ -36,7 +34,6 @@ router.post(
   "/project-plan",
   requireAuth,
   authorize("ai:use"),
-  csrfProtect,
   aiLimiter,
   pdfUpload.single("syllabus"),
   validate(projectPlanRequestSchema),

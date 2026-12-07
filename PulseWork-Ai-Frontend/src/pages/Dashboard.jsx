@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ListChecks, CheckCircle2, Clock, AlertTriangle, Trash2, Plus, CalendarDays, Pencil } from "lucide-react";
@@ -6,7 +6,7 @@ import DashboardLayout from "@/components/DashboardLayout";
 import FileUploads from "@/components/FileUploads";
 import NotificationCenter from "@/components/NotificationCenter";
 import StatCard from "@/components/StatCard";
-import { getApiUrl, getSession } from "@/data/api";
+import { apiBlob, getSession } from "@/data/api";
 import { useTasks, todayStr, formatDate } from "@/data/useTasks";
 import { btn, card, heading } from "@/theme";
 
@@ -22,6 +22,41 @@ const statusBadge = {
   "In Progress": "text-amber-300",
   Completed: "text-emerald-300",
 };
+
+function TaskImage({ path, title }) {
+  const [src, setSrc] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl;
+    apiBlob(path)
+      .then((blob) => {
+        const nextUrl = URL.createObjectURL(blob);
+        if (active) {
+          objectUrl = nextUrl;
+          setSrc(nextUrl);
+        } else {
+          URL.revokeObjectURL(nextUrl);
+        }
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.message);
+      });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [path]);
+
+  if (error) return <span role="alert" className="text-xs text-red-300">{error}</span>;
+  if (!src) return null;
+  return (
+    <a href={src} target="_blank" rel="noreferrer" aria-label={`Open image for ${title}`} className="shrink-0">
+      <img src={src} alt={`${title} attachment`} className="h-12 w-12 rounded-lg object-cover" />
+    </a>
+  );
+}
 
 const greeting = () => {
   const h = new Date().getHours();
@@ -122,9 +157,7 @@ function Dashboard() {
                   </div>
 
                   {t.imageUrl && (
-                    <a href={getApiUrl(t.imageUrl)} target="_blank" rel="noreferrer" aria-label={`Open image for ${t.title}`} className="shrink-0">
-                      <img src={t.imageUrl} alt={`${t.title} attachment`} className="h-12 w-12 rounded-lg object-cover" />
-                    </a>
+                    <TaskImage path={t.imageUrl} title={t.title} />
                   )}
 
                   <span className="hidden items-center gap-2 text-sm text-mist/70 sm:flex">

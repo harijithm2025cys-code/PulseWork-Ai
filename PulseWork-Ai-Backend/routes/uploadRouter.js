@@ -3,10 +3,9 @@ import { uploadFile, listFiles, downloadFile, deleteFile } from "../controllers/
 import upload from "../middleware/uploadMiddleware.js";
 import requireAuth from "../middleware/authMiddleware.js";
 import { authorize } from "../middleware/authorize.js";
-import csrfProtect from "../middleware/csrfProtect.js";
 
 const router = Router();
-router.use(requireAuth, authorize("upload:write"), csrfProtect);
+router.use(requireAuth, authorize("upload:write"));
 
 router.get("/", listFiles);
 router.post("/", upload, uploadFile);
