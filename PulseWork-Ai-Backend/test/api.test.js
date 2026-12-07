@@ -1,6 +1,7 @@
 // Tests that do NOT need a database: security, validation and error handling.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 import User from "../model/User.js";
@@ -9,12 +10,19 @@ import Team from "../model/Team.js";
 import Employee from "../model/employee.js";
 import File from "../model/File.js";
 import Notification from "../model/Notification.js";
+import ActivityLog from "../model/ActivityLog.js";
 import RevokedToken from "../model/RevokedToken.js";
 import { registerSchema } from "../validators/schemas.js";
 import { hashAccessToken } from "../services/tokenRevocation.js";
+import { JWT_AUDIENCE, JWT_ISSUER } from "../config/jwtConfig.js";
 
 process.env.JWT_SECRET = "test_secret_test_secret_test_secret_123";
 process.env.CORS_ORIGINS = "http://localhost:5173";
+const signTestToken = (payload, options = {}) => jwt.sign(payload, process.env.JWT_SECRET, {
+  issuer: JWT_ISSUER,
+  audience: JWT_AUDIENCE,
+  ...options,
+});
 
 const { default: app } = await import("../app.js");
 
@@ -22,7 +30,17 @@ let server, base, token;
 const originalUserFindById = User.findById;
 const originalRevokedTokenExists = RevokedToken.exists;
 const originalRevokedTokenUpdateOne = RevokedToken.updateOne;
+const originalStartSession = mongoose.startSession;
+const originalActivityLogCreate = ActivityLog.create;
+const originalNotificationUpdateOne = Notification.updateOne;
 before(async () => {
+  const session = {
+    withTransaction: async (callback) => callback(session),
+    endSession: async () => {},
+  };
+  mongoose.startSession = async () => session;
+  ActivityLog.create = async (documents) => documents;
+  Notification.updateOne = async () => ({ acknowledged: true });
   RevokedToken.exists = async () => null;
   RevokedToken.updateOne = async () => ({ acknowledged: true });
   User.findById = (id) => ({
@@ -36,9 +54,12 @@ before(async () => {
   });
   await new Promise((r) => (server = app.listen(0, r)));
   base = `http://localhost:${server.address().port}`;
-  token = jwt.sign({ sub: "64b000000000000000000001", role: "user" }, process.env.JWT_SECRET, { expiresIn: "1h" });
+  token = signTestToken({ sub: "64b000000000000000000001", role: "user" }, { expiresIn: "1h" });
 });
 after(async () => {
+  mongoose.startSession = originalStartSession;
+  ActivityLog.create = originalActivityLogCreate;
+  Notification.updateOne = originalNotificationUpdateOne;
   User.findById = originalUserFindById;
   RevokedToken.exists = originalRevokedTokenExists;
   RevokedToken.updateOne = originalRevokedTokenUpdateOne;
@@ -88,19 +109,32 @@ test("requests without a bearer token give 401; cookie tokens are not accepted",
 });
 
 test("an expired token gives 401", async () => {
-  const expiredToken = jwt.sign({ sub: "64b000000000000000000001", role: "user" }, process.env.JWT_SECRET, { expiresIn: -1 });
+  const expiredToken = signTestToken({ sub: "64b000000000000000000001", role: "user" }, { expiresIn: -1 });
   const res = await call("/api/tasks", { headers: { Authorization: `Bearer ${expiredToken}` } });
   assert.equal(res.status, 401);
+});
+
+test("tokens must have the expected issuer and audience", async () => {
+  const claims = { sub: "64b000000000000000000001", role: "user" };
+  const invalidTokens = [
+    jwt.sign(claims, process.env.JWT_SECRET, { expiresIn: "1h" }),
+    signTestToken(claims, { issuer: "another-api", expiresIn: "1h" }),
+    signTestToken(claims, { audience: "another-client", expiresIn: "1h" }),
+  ];
+
+  for (const invalidToken of invalidTokens) {
+    const response = await call("/api/tasks", {
+      headers: { Authorization: `Bearer ${invalidToken}` },
+    });
+    assert.equal(response.status, 401);
+  }
 });
 
 test("malformed and non-expiring tokens give 401", async () => {
   const malformedResponse = await call("/api/tasks", {
     headers: { Authorization: "Bearer not-a-jwt" },
   });
-  const noExpiryToken = jwt.sign(
-    { sub: "64b000000000000000000001", role: "user" },
-    process.env.JWT_SECRET
-  );
+  const noExpiryToken = signTestToken({ sub: "64b000000000000000000001", role: "user" });
   const noExpiryResponse = await call("/api/tasks", {
     headers: { Authorization: `Bearer ${noExpiryToken}` },
   });
@@ -109,9 +143,8 @@ test("malformed and non-expiring tokens give 401", async () => {
 });
 
 test("a token signed with a different algorithm gives 401", async () => {
-  const differentAlgorithmToken = jwt.sign(
+  const differentAlgorithmToken = signTestToken(
     { sub: "64b000000000000000000001", role: "user" },
-    process.env.JWT_SECRET,
     { algorithm: "HS384", expiresIn: "1h" }
   );
   const res = await call("/api/tasks", { headers: { Authorization: `Bearer ${differentAlgorithmToken}` } });
@@ -125,15 +158,14 @@ test("a token signed with none gives 401", async () => {
 });
 
 test("a token without a valid role or subject is rejected (401)", async () => {
-  const rolelessToken = jwt.sign({ id: "64b000000000000000000001" }, process.env.JWT_SECRET, { expiresIn: "1h" });
+  const rolelessToken = signTestToken({ id: "64b000000000000000000001" }, { expiresIn: "1h" });
   const res = await call("/api/tasks", { headers: { Authorization: `Bearer ${rolelessToken}` } });
   assert.equal(res.status, 401);
 });
 
 test("a token with an unknown role gets 401", async () => {
-  const unknownRoleToken = jwt.sign(
+  const unknownRoleToken = signTestToken(
     { sub: "64b000000000000000000001", role: "owner" },
-    process.env.JWT_SECRET,
     { expiresIn: "1h" }
   );
   const res = await call("/api/admin/users", { headers: { Authorization: `Bearer ${unknownRoleToken}` } });
@@ -153,14 +185,12 @@ test("an unauthenticated admin request gets 401, not 403", async () => {
 
 test("disabled accounts are rejected and stale admin claims do not grant admin access", async () => {
   const originalFindById = User.findById;
-  const disabledToken = jwt.sign(
+  const disabledToken = signTestToken(
     { sub: "64b000000000000000000001", role: "user" },
-    process.env.JWT_SECRET,
     { expiresIn: "1h" }
   );
-  const staleAdminToken = jwt.sign(
+  const staleAdminToken = signTestToken(
     { sub: "64b000000000000000000004", role: "admin" },
-    process.env.JWT_SECRET,
     { expiresIn: "1h" }
   );
 
@@ -185,7 +215,7 @@ test("public registration cannot assign the admin role", () => {
   const input = {
     name: "Regular User",
     email: "regular@example.com",
-    password: "StrongPass123",
+    password: "StrongPass123!",
     role: "admin",
   };
   assert.equal(registerSchema.parse(input).role, undefined);
@@ -207,9 +237,8 @@ test("a user token cannot create employees (403)", async () => {
 
 test("an admin passes admin-only permission checks", async () => {
   const originalFindById = User.findById;
-  const adminToken = jwt.sign(
+  const adminToken = signTestToken(
     { sub: "64b000000000000000000004", role: "admin" },
-    process.env.JWT_SECRET,
     { expiresIn: "1h" }
   );
   User.findById = () => ({ select: async () => ({ role: "admin" }) });
@@ -239,9 +268,8 @@ test("an admin passes admin-only permission checks", async () => {
 test("admin can create an employee linked to an existing account", async () => {
   const originalFindOne = Employee.findOne;
   const originalCreate = Employee.create;
-  const adminToken = jwt.sign(
+  const adminToken = signTestToken(
     { sub: "64b000000000000000000004", role: "admin" },
-    process.env.JWT_SECRET,
     { expiresIn: "1h" }
   );
   let created;
@@ -338,7 +366,8 @@ test("employee sees assigned tasks and can update only task status", async () =>
       body: JSON.stringify({ status: "In Progress" }),
     });
     assert.equal(updateResponse.status, 200);
-    assert.deepEqual(savedUpdate, { status: "In Progress" });
+    assert.equal(savedUpdate.$set.status, "In Progress");
+    assert.ok(savedUpdate.$set.startedAt instanceof Date);
 
     const forbiddenUpdate = await call(`/api/tasks/${taskId}`, {
       method: "PATCH",
@@ -355,7 +384,94 @@ test("employee sees assigned tasks and can update only task status", async () =>
   }
 });
 
-test("task creation stores employee and team references", async () => {
+test("non-admin users cannot assign an employee when creating a task", async () => {
+  const response = await call("/api/tasks", json({
+    title: "Prepare report",
+    description: "Prepare the monthly status report.",
+    assignedTo: "64b000000000000000000013",
+    priority: "High",
+    dueDate: "2026-12-10",
+  }, true));
+
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), {
+    message: "Only admins can assign tasks to employees",
+  });
+});
+
+test("regular users can create tasks without assigning an employee", async () => {
+  const originalTeamFindOneAndUpdate = Team.findOneAndUpdate;
+  const originalTaskCreate = Task.create;
+  let created;
+  Team.findOneAndUpdate = async () => ({ _id: "64b000000000000000000008" });
+  Task.create = async (data) => {
+    created = data;
+    return {
+      ...data,
+      id: "64b000000000000000000014",
+      populate: async function () {},
+      toJSON() {
+        return { id: this.id, title: this.title, assignedTo: this.assignedTo };
+      },
+    };
+  };
+
+  try {
+    const response = await call("/api/tasks", json({
+      title: "Prepare report",
+      description: "Prepare the monthly status report.",
+      priority: "High",
+      dueDate: "2026-12-10",
+    }, true));
+
+    assert.equal(response.status, 201);
+    assert.equal(created.assignedTo, null);
+    assert.equal((await response.json()).task.assignedTo, null);
+  } finally {
+    Team.findOneAndUpdate = originalTeamFindOneAndUpdate;
+    Task.create = originalTaskCreate;
+  }
+});
+
+test("non-admin task creators cannot assign or reassign employees", async () => {
+  const originalTeamDistinct = Team.distinct;
+  const originalEmployeeFindOne = Employee.findOne;
+  const originalTaskFindOne = Task.findOne;
+  const originalTaskFindOneAndUpdate = Task.findOneAndUpdate;
+  const userId = "64b000000000000000000001";
+  const taskId = "64b000000000000000000014";
+  let updateCalled = false;
+  Team.distinct = async () => ["64b000000000000000000008"];
+  Employee.findOne = () => ({ select: async () => null });
+  Task.findOne = async () => ({
+    _id: taskId,
+    createdBy: userId,
+    assignedTo: null,
+    teamId: "64b000000000000000000008",
+  });
+  Task.findOneAndUpdate = async () => {
+    updateCalled = true;
+    throw new Error("Task assignment update should have been rejected");
+  };
+
+  try {
+    const response = await call(`/api/tasks/${taskId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ assignedTo: "64b000000000000000000013" }),
+    });
+
+    assert.equal(response.status, 403);
+    assert.equal(updateCalled, false);
+  } finally {
+    Team.distinct = originalTeamDistinct;
+    Employee.findOne = originalEmployeeFindOne;
+    Task.findOne = originalTaskFindOne;
+    Task.findOneAndUpdate = originalTaskFindOneAndUpdate;
+  }
+});
+
+test("admin task creation stores employee and team references", async () => {
   const originalTeamFindOneAndUpdate = Team.findOneAndUpdate;
   const originalTeamUpdateOne = Team.updateOne;
   const originalEmployeeFindOne = Employee.findOne;
@@ -370,6 +486,10 @@ test("task creation stores employee and team references", async () => {
     department: "Engineering",
     designation: "Developer",
   };
+  const adminToken = signTestToken(
+    { sub: "64b000000000000000000004", role: "admin" },
+    { expiresIn: "1h" }
+  );
   let created;
   let membershipUpdate;
   Team.findOneAndUpdate = async () => ({ _id: teamId });
@@ -379,6 +499,7 @@ test("task creation stores employee and team references", async () => {
     created = data;
     return {
       ...data,
+      _id: taskId,
       id: taskId,
       populate: async function () { this.assignedTo = employee; },
       toJSON() {
@@ -395,17 +516,24 @@ test("task creation stores employee and team references", async () => {
   };
 
   try {
-    const response = await call("/api/tasks", json({
-      title: "Prepare report",
-      description: "Prepare the monthly status report.",
-      assignedTo: employeeId,
-      priority: "High",
-      dueDate: "2026-12-10",
-    }, true));
+    const response = await call("/api/tasks", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        title: "Prepare report",
+        description: "Prepare the monthly status report.",
+        assignedTo: employeeId,
+        priority: "High",
+        dueDate: "2026-12-10",
+      }),
+    });
     assert.equal(response.status, 201);
     assert.equal(String(created.assignedTo), employeeId);
     assert.equal(String(created.teamId), teamId);
-    assert.equal(String(created.createdBy), "64b000000000000000000001");
+    assert.equal(String(created.createdBy), "64b000000000000000000004");
     assert.equal(created.status, "Pending");
     assert.deepEqual(membershipUpdate[1], { $addToSet: { members: employee.userId } });
     assert.equal((await response.json()).task.assignedTo.name, "Arun");
@@ -423,7 +551,11 @@ test("notification reads and updates are scoped to the current user", async () =
   const originalNotificationUpdate = Notification.findOneAndUpdate;
   const userId = "64b000000000000000000001";
   let updateFilter;
-  Employee.findOne = () => ({ select: async () => null });
+  let employeeLookups = 0;
+  Employee.findOne = () => {
+    employeeLookups += 1;
+    return { select: async () => null };
+  };
   Notification.find = (filter) => ({
     sort() { return this; },
     limit: async () => {
@@ -444,6 +576,7 @@ test("notification reads and updates are scoped to the current user", async () =
     const listResponse = await call("/api/notifications", { headers });
     assert.equal(listResponse.status, 200);
     assert.equal((await listResponse.json()).notifications[0].message, "Assigned a task");
+    assert.equal(employeeLookups, 0, "notification reads must not query or create deadline notifications");
     const readResponse = await call("/api/notifications/64b000000000000000000015/read", {
       method: "PATCH",
       headers,
@@ -484,9 +617,8 @@ test("task and file JSON do not expose stored Cloudinary URLs", () => {
 test("employee deletion preserves assigned-task history by deactivating the employee", async () => {
   const originalFindById = Employee.findById;
   const originalTaskFindOne = Task.collection.findOne;
-  const adminToken = jwt.sign(
+  const adminToken = signTestToken(
     { sub: "64b000000000000000000004", role: "admin" },
-    process.env.JWT_SECRET,
     { expiresIn: "1h" }
   );
   const employee = {
@@ -543,11 +675,29 @@ test("register rejects a weak password and bad email (400)", async () => {
   assert.ok(body.errors.password);
 });
 
+test("register requires lowercase letters and a special character", async () => {
+  const cases = [
+    { password: "STRONGPASS123!", message: "Add at least one lowercase letter" },
+    { password: "StrongPass123", message: "Add at least one special character" },
+  ];
+
+  for (const [index, { password, message }] of cases.entries()) {
+    const response = await call("/api/auth/register", json({
+      name: "Secure User",
+      email: `secure-${index}@example.com`,
+      password,
+    }));
+    const body = await response.json();
+    assert.equal(response.status, 400);
+    assert.equal(body.errors.password, message);
+  }
+});
+
 test("register rejects passwords exceeding 72 UTF-8 bytes", async () => {
   const res = await call("/api/auth/register", json({
     name: "Hari",
     email: "byte-limit@example.com",
-    password: `${"😀".repeat(40)}A1`,
+    password: `${"😀".repeat(40)}Aa1!`,
   }));
   const body = await res.json();
   assert.equal(res.status, 400);
@@ -572,12 +722,16 @@ test("register returns a bearer token without setting cookies", async () => {
     const response = await call("/api/auth/register", json({
       name: "Register User",
       email: "register@example.com",
-      password: "StrongPass123",
+      password: "StrongPass123!",
     }));
     assert.equal(response.status, 201);
     const body = await response.json();
     assert.deepEqual(Object.keys(body).sort(), ["token", "user"]);
-    assert.equal(jwt.verify(body.token, process.env.JWT_SECRET).sub, "64b000000000000000000003");
+    const payload = jwt.verify(body.token, process.env.JWT_SECRET, {
+      issuer: JWT_ISSUER,
+      audience: JWT_AUDIENCE,
+    });
+    assert.equal(payload.sub, "64b000000000000000000003");
     assert.deepEqual(response.headers.getSetCookie(), []);
   } finally {
     User.exists = originalExists;
@@ -615,14 +769,16 @@ test("logout revokes only its token across protected endpoints", async () => {
     assert.equal(loginResponse.status, 200);
     const loginBody = await loginResponse.json();
     assert.deepEqual(Object.keys(loginBody).sort(), ["token", "user"]);
-    const loginPayload = jwt.verify(loginBody.token, process.env.JWT_SECRET);
+    const loginPayload = jwt.verify(loginBody.token, process.env.JWT_SECRET, {
+      issuer: JWT_ISSUER,
+      audience: JWT_AUDIENCE,
+    });
     assert.equal(loginPayload.sub, mockUser.id);
     assert.ok(loginPayload.jti);
     assert.deepEqual(loginResponse.headers.getSetCookie(), []);
 
-    const secondUserToken = jwt.sign(
+    const secondUserToken = signTestToken(
       { sub: "64b000000000000000000003", role: "user" },
-      process.env.JWT_SECRET,
       { expiresIn: "1h" }
     );
     const profileBeforeLogout = await call("/api/auth/me", {

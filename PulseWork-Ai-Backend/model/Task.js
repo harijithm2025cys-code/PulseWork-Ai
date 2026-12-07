@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { dateKeyInTimeZone, DEFAULT_TIME_ZONE } from "../services/dateTime.js";
 
 const taskSchema = new mongoose.Schema(
   {
@@ -8,7 +9,9 @@ const taskSchema = new mongoose.Schema(
     legacyAssignedTo: { type: String, trim: true },
     teamId: { type: mongoose.Schema.Types.ObjectId, ref: "Team", required: true, index: true },
     priority: { type: String, enum: ["Low", "Medium", "High"], default: "Medium" },
-    dueDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ }, // "YYYY-MM-DD"
+    dueDate: { type: Date, required: true, index: true },
+    dueTimezone: { type: String, default: DEFAULT_TIME_ZONE, maxlength: 100 },
+    assignmentVersion: { type: Number, default: 0, select: false },
     imageUrl: { type: String },
     imagePublicId: { type: String },
     imageResourceType: { type: String },
@@ -19,6 +22,8 @@ const taskSchema = new mongoose.Schema(
       default: function () { return this.done ? "Completed" : "Pending"; },
       index: true,
     },
+    startedAt: { type: Date, default: null },
+    completedAt: { type: Date, default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
   },
   { timestamps: true }
@@ -28,10 +33,15 @@ taskSchema.set("toJSON", {
   transform: (_doc, ret) => {
     ret.id = ret._id;
     if (ret.imageUrl) ret.imageUrl = `/tasks/${ret._id}/image`;
+    if (ret.dueDate instanceof Date && Number.isFinite(ret.dueDate.getTime())) {
+      ret.dueDate = dateKeyInTimeZone(ret.dueDate, ret.dueTimezone || DEFAULT_TIME_ZONE);
+    }
     ret.done = ret.status === "Completed" || (!ret.status && ret.done === true);
     delete ret._id;
     delete ret.__v;
     delete ret.legacyAssignedTo;
+    delete ret.dueTimezone;
+    delete ret.assignmentVersion;
     delete ret.imagePublicId;
     delete ret.imageResourceType;
     return ret;

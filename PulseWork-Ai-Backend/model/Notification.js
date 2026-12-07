@@ -6,16 +6,21 @@ const notificationSchema = new mongoose.Schema(
     taskId: { type: mongoose.Schema.Types.ObjectId, ref: "Task", required: true, index: true },
     type: {
       type: String,
-      enum: ["task_assigned", "task_completed", "deadline_approaching", "task_overdue"],
+      enum: ["task_assigned", "task_unassigned", "task_completed", "deadline_approaching", "task_overdue"],
       required: true,
     },
+    eventKey: { type: String, required: true, maxlength: 160 },
     message: { type: String, required: true, maxlength: 300 },
     readAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
 
-notificationSchema.index({ userId: 1, taskId: 1, type: 1 }, { unique: true });
+notificationSchema.index(
+  { userId: 1, taskId: 1, type: 1, eventKey: 1 },
+  { unique: true, name: "notification_event_dedupe" }
+);
+notificationSchema.index({ userId: 1, readAt: 1, createdAt: -1 }, { name: "notification_user_unread" });
 notificationSchema.set("toJSON", {
   transform: (_doc, ret) => {
     ret.id = ret._id;

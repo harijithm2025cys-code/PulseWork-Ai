@@ -10,6 +10,7 @@
     "test": "node --test",
     "db:check": "node scripts/dbCheck.js",
     "db:reset": "node scripts/dbReset.js",
+    "db:migrate-task-due-dates": "node scripts/migrateTaskDueDates.js",
     "db:migrate-task-assignments": "node scripts/migrateTaskAssignments.js",
     "user:set-role": "node scripts/setUserRole.js"
   },

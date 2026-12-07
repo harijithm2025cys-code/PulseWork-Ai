@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { DEFAULT_TIME_ZONE, isValidTimeZone } from "../services/dateTime.js";
 
 const userSchema = new mongoose.Schema(
   {
@@ -10,6 +11,12 @@ const userSchema = new mongoose.Schema(
     avatarUrl: { type: String },
     avatarPublicId: { type: String },
     avatarResourceType: { type: String },
+    timeZone: {
+      type: String,
+      default: DEFAULT_TIME_ZONE,
+      maxlength: 100,
+      validate: { validator: isValidTimeZone, message: "Choose a valid IANA timezone" },
+    },
   },
   { timestamps: true }
 );

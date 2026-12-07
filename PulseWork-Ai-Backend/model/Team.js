@@ -1,8 +1,15 @@
 import mongoose from "mongoose";
+import { DEFAULT_TIME_ZONE, isValidTimeZone } from "../services/dateTime.js";
 
 const teamSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 100 },
+    timeZone: {
+      type: String,
+      default: DEFAULT_TIME_ZONE,
+      maxlength: 100,
+      validate: { validator: isValidTimeZone, message: "Choose a valid IANA timezone" },
+    },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, unique: true },
     members: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   },
