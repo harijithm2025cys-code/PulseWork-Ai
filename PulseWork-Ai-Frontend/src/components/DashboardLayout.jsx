@@ -3,7 +3,7 @@ import { LayoutDashboard, LogOut, Users, BriefcaseBusiness, Sparkles, Bell } fro
 import Logo from "@/components/Logo";
 import ProfilePhoto from "@/components/ProfilePhoto";
 import { heading } from "@/theme";
-import { clearSession, getSession } from "@/data/api";
+import { apiRequest, clearSession, getSession } from "@/data/api";
 import { useRealtime } from "@/context/useRealtime";
 
 const links = [
@@ -26,7 +26,12 @@ function DashboardLayout({ title, subtitle, children }) {
   const visibleLinks = session?.user?.role === "admin"
     ? [...links, { to: "/admin/employees", label: "Employees", icon: BriefcaseBusiness }, { to: "/admin/users", label: "Users", icon: Users }]
     : links;
-  const logOut = () => {
+  const logOut = async () => {
+    try {
+      await apiRequest("/auth/logout", { method: "POST", body: JSON.stringify({}) });
+    } catch {
+      // Clear the local session even if the access token already expired.
+    }
     clearSession();
     navigate("/login", { replace: true });
   };

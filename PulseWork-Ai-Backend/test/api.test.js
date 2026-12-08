@@ -1890,3 +1890,133 @@ test("deleteTask deletes DB records and notifications first, then cleans Cloudin
     }
   }
 });
+
+test("POST /api/auth/refresh rotates cookies and revokes the family on reuse", async () => {
+  const originalRefreshFindOne = RefreshToken.findOne;
+  const originalRefreshCreate = RefreshToken.create;
+  const originalRefreshUpdateMany = RefreshToken.updateMany;
+  const originalUserFindById = User.findById;
+  const { hashRefreshToken } = await import("../services/refreshTokens.js");
+
+  const stored = new Map();
+  let revokedFamily = null;
+  const rawInitial = "initial-refresh-token-value";
+  stored.set(hashRefreshToken(rawInitial), {
+    userId: "64b000000000000000000001",
+    familyId: "family-http-1",
+    expiresAt: new Date(Date.now() + 60_000),
+    usedAt: null,
+    revokedAt: null,
+    save: async () => {},
+  });
+
+  RefreshToken.findOne = ({ tokenHash }) => ({ session: async () => stored.get(tokenHash) || null });
+  RefreshToken.create = async (docs) => {
+    for (const doc of docs) {
+      stored.set(doc.tokenHash, { ...doc, usedAt: null, revokedAt: null, save: async () => {} });
+    }
+    return docs;
+  };
+  RefreshToken.updateMany = async (filter) => {
+    revokedFamily = filter.familyId;
+    return { acknowledged: true };
+  };
+  User.findById = () => ({
+    session: async () => ({
+      id: "64b000000000000000000001",
+      _id: "64b000000000000000000001",
+      role: "user",
+      name: "Arun",
+      email: "arun@example.com",
+      emailVerified: true,
+      isActive: true,
+      tokenVersion: 0,
+      toJSON() { return { id: this.id, role: this.role, name: this.name, email: this.email }; },
+    }),
+  });
+
+  try {
+    const first = await call("/api/auth/refresh", {
+      method: "POST",
+      headers: {
+        Cookie: `pulsework_refresh=${rawInitial}; pulsework_csrf=csrf-1`,
+        "X-CSRF-Token": "csrf-1",
+      },
+    });
+    assert.equal(first.status, 200);
+    const firstBody = await first.json();
+    assert.ok(firstBody.token);
+    const setCookies = first.headers.getSetCookie();
+    assert.equal(setCookies.length, 2);
+    assert.match(setCookies[0], /^pulsework_refresh=/);
+    assert.match(setCookies[0], /HttpOnly/i);
+    assert.match(setCookies[0], /SameSite=Lax/i);
+
+    // Replaying the rotated token triggers reuse detection and family revocation
+    const replay = await call("/api/auth/refresh", {
+      method: "POST",
+      headers: {
+        Cookie: `pulsework_refresh=${rawInitial}; pulsework_csrf=csrf-1`,
+        "X-CSRF-Token": "csrf-1",
+      },
+    });
+    assert.equal(replay.status, 401);
+    assert.equal(revokedFamily, "family-http-1");
+  } finally {
+    RefreshToken.findOne = originalRefreshFindOne;
+    RefreshToken.create = originalRefreshCreate;
+    RefreshToken.updateMany = originalRefreshUpdateMany;
+    User.findById = originalUserFindById;
+  }
+});
+
+test("forgot-password creates a 30-minute hashed token and returns 202 without leaking account existence", async () => {
+  const originalUserFindOne = User.findOne;
+  const originalTokenCreate = OneTimeAuthToken.create;
+  const originalFetch = globalThis.fetch;
+  const originalResendKey = process.env.RESEND_API_KEY;
+  const originalEmailFrom = process.env.EMAIL_FROM;
+  process.env.RESEND_API_KEY = "test-resend-key";
+  process.env.EMAIL_FROM = "PulseWork <no-reply@example.com>";
+
+  let createdTokenDoc;
+  let emailedText = "";
+  User.findOne = async ({ email }) => (
+    email === "arun@example.com" ? { _id: "64b000000000000000000001", email } : null
+  );
+  OneTimeAuthToken.create = async (doc) => {
+    createdTokenDoc = doc;
+    return doc;
+  };
+  globalThis.fetch = async (input, options) => {
+    if (String(input) === "https://api.resend.com/emails") {
+      emailedText = JSON.parse(options.body).text;
+      return new Response(null, { status: 200 });
+    }
+    return originalFetch(input, options);
+  };
+
+  try {
+    const unknownRes = await call("/api/auth/forgot-password", json({ email: "missing@example.com" }));
+    assert.equal(unknownRes.status, 202);
+    assert.equal(createdTokenDoc, undefined);
+
+    const before = Date.now();
+    const knownRes = await call("/api/auth/forgot-password", json({ email: "arun@example.com" }));
+    assert.equal(knownRes.status, 202);
+    assert.equal(createdTokenDoc.purpose, "password_reset");
+    const ttlMs = createdTokenDoc.expiresAt.getTime() - before;
+    assert.ok(ttlMs >= 29 * 60 * 1000 && ttlMs <= 31 * 60 * 1000);
+    assert.match(emailedText, /reset-password\?token=/);
+    const rawToken = emailedText.split("token=")[1];
+    assert.notEqual(createdTokenDoc.tokenHash, rawToken);
+  } finally {
+    User.findOne = originalUserFindOne;
+    OneTimeAuthToken.create = originalTokenCreate;
+    globalThis.fetch = originalFetch;
+    if (originalResendKey === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = originalResendKey;
+    if (originalEmailFrom === undefined) delete process.env.EMAIL_FROM;
+    else process.env.EMAIL_FROM = originalEmailFrom;
+  }
+});
