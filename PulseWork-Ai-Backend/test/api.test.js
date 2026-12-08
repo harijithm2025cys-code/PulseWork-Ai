@@ -9,8 +9,10 @@ import Task from "../model/Task.js";
 import Team from "../model/Team.js";
 import Employee from "../model/employee.js";
 import File from "../model/File.js";
+import Comment from "../model/Comment.js";
 import Notification from "../model/Notification.js";
 import ActivityLog from "../model/ActivityLog.js";
+import cloudinary from "../config/cloudinaryConfig.js";
 import RevokedToken from "../model/RevokedToken.js";
 import RefreshToken from "../model/RefreshToken.js";
 import OneTimeAuthToken from "../model/OneTimeAuthToken.js";
@@ -661,12 +663,18 @@ test("notification reads and updates are scoped to the current user", async () =
   const originalEmployeeFindOne = Employee.findOne;
   const originalNotificationFind = Notification.find;
   const originalNotificationUpdate = Notification.findOneAndUpdate;
+  const originalNotificationUpdateOne = Notification.updateOne;
   const userId = "64b000000000000000000001";
   let updateFilter;
   let employeeLookups = 0;
+  let notificationWrites = 0;
   Employee.findOne = () => {
     employeeLookups += 1;
     return { select: async () => null };
+  };
+  Notification.updateOne = async () => {
+    notificationWrites += 1;
+    return { acknowledged: true };
   };
   Notification.find = (filter) => ({
     sort() { return this; },
@@ -689,6 +697,7 @@ test("notification reads and updates are scoped to the current user", async () =
     assert.equal(listResponse.status, 200);
     assert.equal((await listResponse.json()).notifications[0].message, "Assigned a task");
     assert.equal(employeeLookups, 0, "notification reads must not query or create deadline notifications");
+    assert.equal(notificationWrites, 0, "GET /api/notifications must not write notifications");
     const readResponse = await call("/api/notifications/64b000000000000000000015/read", {
       method: "PATCH",
       headers,
@@ -700,6 +709,7 @@ test("notification reads and updates are scoped to the current user", async () =
     Employee.findOne = originalEmployeeFindOne;
     Notification.find = originalNotificationFind;
     Notification.findOneAndUpdate = originalNotificationUpdate;
+    Notification.updateOne = originalNotificationUpdateOne;
   }
 });
 
@@ -1658,4 +1668,225 @@ test("CORS accepts the loopback IP alias for the configured frontend (200)", asy
   const res = await call("/api/health", { headers: { Origin: "http://127.0.0.1:5173" } });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("access-control-allow-origin"), "http://127.0.0.1:5173");
+});
+
+test("updateTask notifies new and previous assignees, enforces team membership, and dedupes re-completion by eventKey", async () => {
+  const originalTeamDistinct = Team.distinct;
+  const originalTeamFindById = Team.findById;
+  const originalEmployeeFindOne = Employee.findOne;
+  const originalEmployeeFindById = Employee.findById;
+  const originalUserFindById = User.findById;
+  const originalTaskFindOne = Task.findOne;
+  const originalTaskFindOneAndUpdate = Task.findOneAndUpdate;
+  const originalNotificationUpdateOne = Notification.updateOne;
+
+  const adminId = "64b000000000000000000004";
+  const adminToken = signTestToken({ sub: adminId, role: "admin" }, { expiresIn: "1h" });
+  const teamId = "64b000000000000000000008";
+  const taskId = "64b000000000000000000014";
+  const prevEmployeeId = "64b000000000000000000013";
+  const nextEmployeeId = "64b000000000000000000019";
+  const prevUserId = "64b000000000000000000001";
+  const nextUserId = "64b000000000000000000002";
+  const outsiderEmployeeId = "64b000000000000000000029";
+  const outsiderUserId = "64b000000000000000000009";
+
+  const notificationCalls = [];
+  let completionTick = 1_700_000_000_000;
+  const currentTask = {
+    _id: taskId,
+    id: taskId,
+    title: "Deploy release",
+    teamId,
+    createdBy: adminId,
+    assignedTo: prevEmployeeId,
+    status: "In Progress",
+    assignmentVersion: 1,
+    dueTimezone: "Asia/Kolkata",
+  };
+  const teamDoc = {
+    _id: teamId,
+    createdBy: adminId,
+    members: [adminId, prevUserId, nextUserId],
+    memberRoles: [{ userId: adminId, role: "owner" }],
+    reviewEnabled: false,
+    timeZone: "Asia/Kolkata",
+  };
+  const employeesById = {
+    [prevEmployeeId]: { _id: prevEmployeeId, userId: prevUserId, name: "Arun", status: "active" },
+    [nextEmployeeId]: { _id: nextEmployeeId, userId: nextUserId, name: "Meera", status: "active" },
+    [outsiderEmployeeId]: { _id: outsiderEmployeeId, userId: outsiderUserId, name: "Outsider", status: "active" },
+  };
+
+  Team.distinct = async () => [teamId];
+  Team.findById = () => resolvedQuery(teamDoc);
+  Employee.findOne = (filter) => resolvedQuery(
+    filter._id ? employeesById[String(filter._id)] || null : null
+  );
+  Employee.findById = (id) => resolvedQuery(employeesById[String(id)] || null);
+  User.findById = (id) => resolvedQuery({
+    id: String(id),
+    _id: String(id),
+    role: String(id) === adminId ? "admin" : "user",
+    isActive: true,
+    email: "user@example.com",
+  });
+  Task.findOne = () => resolvedQuery({ ...currentTask });
+  Task.findOneAndUpdate = async (_filter, update) => {
+    Object.assign(currentTask, update.$set);
+    completionTick += 1000;
+    return {
+      ...currentTask,
+      completedAt: update.$set.completedAt ? new Date(completionTick) : null,
+      updatedAt: new Date(completionTick),
+      populate: async function () {},
+      toJSON() { return { id: this.id, status: this.status, assignedTo: this.assignedTo }; },
+    };
+  };
+  Notification.updateOne = async (filter, _update, options) => {
+    notificationCalls.push({ filter, options });
+    return { acknowledged: true };
+  };
+
+  try {
+    // Reassigning rejects non-team members
+    const outsiderRes = await call(`/api/tasks/${taskId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ assignedTo: outsiderEmployeeId }),
+    });
+    assert.equal(outsiderRes.status, 400);
+
+    // Reassigning between team members notifies both old and new assignees in transaction
+    const reassignRes = await call(`/api/tasks/${taskId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ assignedTo: nextEmployeeId }),
+    });
+    assert.equal(reassignRes.status, 200);
+    assert.equal(currentTask.assignmentVersion, 2);
+    const unassignedNotice = notificationCalls.find((c) => c.filter.type === "task_unassigned");
+    const assignedNotice = notificationCalls.find((c) => c.filter.type === "task_assigned");
+    assert.equal(unassignedNotice.filter.userId, prevUserId);
+    assert.equal(unassignedNotice.filter.eventKey, `unassignment:2:${prevUserId}`);
+    assert.ok(unassignedNotice.options.session);
+    assert.equal(assignedNotice.filter.userId, nextUserId);
+    assert.equal(assignedNotice.filter.eventKey, `assignment:2:${nextUserId}`);
+    assert.ok(assignedNotice.options.session);
+
+    // Complete -> reopen -> re-complete creates distinct completion eventKeys
+    notificationCalls.length = 0;
+    assert.equal((await call(`/api/tasks/${taskId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ status: "Completed" }),
+    })).status, 200);
+    assert.equal((await call(`/api/tasks/${taskId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ status: "In Progress" }),
+    })).status, 200);
+    assert.equal((await call(`/api/tasks/${taskId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ status: "Completed" }),
+    })).status, 200);
+    const completionKeys = notificationCalls
+      .filter((c) => c.filter.type === "task_completed" && c.filter.userId === nextUserId)
+      .map((c) => c.filter.eventKey);
+    assert.equal(completionKeys.length, 2);
+    assert.notEqual(completionKeys[0], completionKeys[1]);
+  } finally {
+    Team.distinct = originalTeamDistinct;
+    Team.findById = originalTeamFindById;
+    Employee.findOne = originalEmployeeFindOne;
+    Employee.findById = originalEmployeeFindById;
+    User.findById = originalUserFindById;
+    Task.findOne = originalTaskFindOne;
+    Task.findOneAndUpdate = originalTaskFindOneAndUpdate;
+    Notification.updateOne = originalNotificationUpdateOne;
+  }
+});
+
+test("deleteTask deletes DB records and notifications first, then cleans Cloudinary with error catch", async () => {
+  const originalTeamDistinct = Team.distinct;
+  const originalTeamFindById = Team.findById;
+  const originalTaskFindOne = Task.findOne;
+  const originalTaskDelete = Task.findOneAndDelete;
+  const originalNotificationDeleteMany = Notification.deleteMany;
+  const originalCommentDeleteMany = Comment.deleteMany;
+  const originalDestroy = cloudinary.uploader.destroy;
+  const originalCloudEnv = {
+    CLOUDINARY_CLOUD_NAME: process.env.CLOUDINARY_CLOUD_NAME,
+    CLOUDINARY_API_KEY: process.env.CLOUDINARY_API_KEY,
+    CLOUDINARY_API_SECRET: process.env.CLOUDINARY_API_SECRET,
+  };
+
+  process.env.CLOUDINARY_CLOUD_NAME = "demo";
+  process.env.CLOUDINARY_API_KEY = "key";
+  process.env.CLOUDINARY_API_SECRET = "secret";
+
+  const order = [];
+  const taskId = "64b000000000000000000014";
+  const teamId = "64b000000000000000000008";
+  const taskRecord = {
+    _id: taskId,
+    id: taskId,
+    title: "Cleanup task",
+    teamId,
+    createdBy: "64b000000000000000000001",
+    imagePublicId: "pulsework/tasks/sample",
+    imageResourceType: "image",
+  };
+  Team.distinct = async () => [teamId];
+  Team.findById = () => resolvedQuery({ _id: teamId, createdBy: "64b000000000000000000004" });
+  Task.findOne = () => resolvedQuery(taskRecord);
+  Task.findOneAndDelete = async (filter, options) => {
+    assert.ok(options.session);
+    assert.equal(String(filter._id), taskId);
+    order.push("db:task");
+    return taskRecord;
+  };
+  Notification.deleteMany = async (filter, options) => {
+    assert.ok(options.session);
+    assert.equal(String(filter.taskId), taskId);
+    order.push("db:notifications");
+    return { deletedCount: 2 };
+  };
+  Comment.deleteMany = async (filter, options) => {
+    assert.ok(options.session);
+    assert.equal(String(filter.taskId), taskId);
+    order.push("db:comments");
+    return { deletedCount: 1 };
+  };
+  cloudinary.uploader.destroy = async (publicId) => {
+    assert.equal(publicId, "pulsework/tasks/sample");
+    order.push("cloudinary:destroy");
+    throw new Error("Cloudinary outage");
+  };
+
+  try {
+    const response = await call(`/api/tasks/${taskId}`, {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { message: "Task deleted" });
+    assert.equal(order[0], "db:task");
+    assert.ok(order.includes("db:notifications"));
+    assert.ok(order.includes("db:comments"));
+    assert.equal(order[order.length - 1], "cloudinary:destroy");
+  } finally {
+    Team.distinct = originalTeamDistinct;
+    Team.findById = originalTeamFindById;
+    Task.findOne = originalTaskFindOne;
+    Task.findOneAndDelete = originalTaskDelete;
+    Notification.deleteMany = originalNotificationDeleteMany;
+    Comment.deleteMany = originalCommentDeleteMany;
+    cloudinary.uploader.destroy = originalDestroy;
+    for (const [key, value] of Object.entries(originalCloudEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
