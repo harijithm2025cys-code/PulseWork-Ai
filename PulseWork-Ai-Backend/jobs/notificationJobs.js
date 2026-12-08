@@ -3,6 +3,7 @@ import Employee from "../model/employee.js";
 import Task from "../model/Task.js";
 import Team from "../model/Team.js";
 import User from "../model/User.js";
+import { dateKeyInTimeZone, DEFAULT_TIME_ZONE, normalizeTimeZone } from "../services/dateTime.js";
 import { createNotification } from "../services/notifications.js";
 import { logger } from "../services/logger.js";
 
@@ -66,12 +67,12 @@ export async function scanDueTasks(now = new Date()) {
 }
 
 export async function sendDailyDigests(now = new Date()) {
-  const day = now.toISOString().slice(0, 10);
   const employees = await Employee.find({ status: "active", userId: { $ne: null } }).select("userId");
   const userIds = [...new Set(employees.map(({ userId }) => String(userId)))];
   for (const userId of userIds) {
-    const user = await User.findOne({ _id: userId, isActive: { $ne: false } }).select("_id");
+    const user = await User.findOne({ _id: userId, isActive: { $ne: false } }).select("_id timeZone");
     if (!user) continue;
+    const day = dateKeyInTimeZone(now, normalizeTimeZone(user.timeZone || DEFAULT_TIME_ZONE));
     const employeeIds = employees
       .filter((employee) => String(employee.userId) === userId)
       .map(({ _id }) => _id);

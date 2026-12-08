@@ -37,6 +37,16 @@ export async function listTaskComments(req, res) {
   res.json({ comments });
 }
 
+export async function listTaskActivity(req, res) {
+  const access = await getReadableTask(req.params.taskId, req.user);
+  if (!access) return notFound(res);
+  const activity = await ActivityLog.find({ taskId: access.task._id })
+    .populate({ path: "actorId", select: "name avatarUrl" })
+    .sort({ createdAt: -1 })
+    .limit(100);
+  res.json({ activity });
+}
+
 export async function createTaskComment(req, res) {
   const access = await getReadableTask(req.params.taskId, req.user);
   if (!access) return notFound(res);
