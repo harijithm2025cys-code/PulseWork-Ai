@@ -498,9 +498,10 @@ test("regular users can create tasks without assigning an employee", async () =>
     members: ["64b000000000000000000001"],
     memberRoles: [{ userId: "64b000000000000000000004", role: "owner" }],
   });
-  Task.create = async (data) => {
+  Task.create = async (input) => {
+    const data = Array.isArray(input) ? input[0] : input;
     created = data;
-    return {
+    const record = {
       ...data,
       id: "64b000000000000000000014",
       _id: "64b000000000000000000014",
@@ -509,6 +510,7 @@ test("regular users can create tasks without assigning an employee", async () =>
         return { id: this.id, title: this.title, assignedTo: this.assignedTo };
       },
     };
+    return Array.isArray(input) ? [record] : record;
   };
 
   try {
@@ -609,9 +611,10 @@ test("admin task creation stores employee and team references", async () => {
   User.findById = (id) => resolvedQuery(String(id) === "64b000000000000000000004"
     ? { _id: id, role: "admin", isActive: true }
     : { _id: employee.userId, isActive: true });
-  Task.create = async (data) => {
+  Task.create = async (input) => {
+    const data = Array.isArray(input) ? input[0] : input;
     created = data;
-    return {
+    const record = {
       ...data,
       _id: taskId,
       id: taskId,
@@ -627,6 +630,7 @@ test("admin task creation stores employee and team references", async () => {
         };
       },
     };
+    return Array.isArray(input) ? [record] : record;
   };
 
   try {
@@ -846,21 +850,26 @@ test("register preserves its response shape and sends email verification", async
     }
     return originalFetch(input, options);
   };
-  User.create = async (data) => ({
-    id: "64b000000000000000000003",
-    _id: "64b000000000000000000003",
-    role: "user",
-    name: data.name,
-    email: data.email,
-    emailVerified: false,
-    toJSON() {
-      return { id: this.id, role: this.role, name: this.name, email: this.email };
-    },
-  });
+  User.create = async (input) => {
+    const data = Array.isArray(input) ? input[0] : input;
+    const record = {
+      id: "64b000000000000000000003",
+      _id: "64b000000000000000000003",
+      role: "user",
+      name: data.name,
+      email: data.email,
+      emailVerified: false,
+      toJSON() {
+        return { id: this.id, role: this.role, name: this.name, email: this.email };
+      },
+    };
+    return Array.isArray(input) ? [record] : record;
+  };
   Employee.findOne = () => resolvedQuery(null);
-  Employee.create = async (data) => {
+  Employee.create = async (input) => {
+    const data = Array.isArray(input) ? input[0] : input;
     createdEmployee = data;
-    return data;
+    return input;
   };
   OneTimeAuthToken.create = async (documents) => {
     verificationRecord = documents[0];
@@ -920,13 +929,17 @@ test("registration links an existing employee with the same email", async () => 
     userId: null,
     save: async (options) => { savedEmployee = { userId: employee.userId, options }; },
   };
-  User.create = async (data) => ({
-    id: linkedUserId,
-    _id: linkedUserId,
-    role: "user",
-    name: data.name,
-    email: data.email,
-  });
+  User.create = async (input) => {
+    const data = Array.isArray(input) ? input[0] : input;
+    const record = {
+      id: linkedUserId,
+      _id: linkedUserId,
+      role: "user",
+      name: data.name,
+      email: data.email,
+    };
+    return Array.isArray(input) ? [record] : record;
+  };
   Employee.findOne = () => resolvedQuery(employee);
   Employee.create = async () => {
     throw new Error("An existing matching employee should be linked, not duplicated");

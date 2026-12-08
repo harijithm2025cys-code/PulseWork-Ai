@@ -262,7 +262,7 @@ export async function createTask(req, res) {
         );
         if (!project) throw Object.assign(new Error("Project not found in this team"), { status: 404 });
       }
-      task = await Task.create({
+      [task] = await Task.create([{
         title: req.body.title,
         description: req.body.description,
         assignedTo: employee?._id ?? null,
@@ -280,7 +280,7 @@ export async function createTask(req, res) {
           imageResourceType: uploaded.resource_type,
         }),
         createdBy: req.user.id,
-      }, { session });
+      }], { session });
       await ActivityLog.create([{
         taskId: task._id,
         teamId: team._id,

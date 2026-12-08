@@ -59,12 +59,12 @@ export async function register(req, res) {
   try {
     const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
     await withTransaction(async (session) => {
-      user = await User.create({
+      [user] = await User.create([{
         name,
         email,
         password: passwordHash,
         emailVerified: false,
-      }, { session });
+      }], { session });
       const employee = await Employee.findOne({ email }).session(session);
       if (employee) {
         if (employee.userId && String(employee.userId) !== String(user._id)) {
@@ -73,7 +73,7 @@ export async function register(req, res) {
         employee.userId = user._id;
         await employee.save({ session });
       } else {
-        await Employee.create({
+        await Employee.create([{
           name,
           email,
           role: "Member",
@@ -82,7 +82,7 @@ export async function register(req, res) {
           status: "inactive",
           onboardingStatus: "pending",
           userId: user._id,
-        }, { session });
+        }], { session });
       }
       verificationToken = await createOneTimeAuthToken(
         user._id,

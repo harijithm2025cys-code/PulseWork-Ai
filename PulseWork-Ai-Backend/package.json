@@ -33,5 +33,8 @@
     "redis": "^6.4.0",
     "socket.io": "^4.8.4",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^11.4.0"
   }
 }
