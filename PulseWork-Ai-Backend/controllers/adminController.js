@@ -1,5 +1,6 @@
 import User from "../model/User.js";
 import { disconnectUserSockets } from "../services/realtime.js";
+import { logger } from "../config/logger.js";
 
 export async function listUsers(_req, res) {
   const users = await User.find().sort({ createdAt: -1 });
@@ -24,6 +25,7 @@ export async function updateUserRole(req, res) {
   user.role = req.body.role;
   await user.save();
   disconnectUserSockets(user.id);
+  logger.info({ event: "admin_user_role_changed", targetUserId: user.id, role: user.role, userId: req.user.id }, "Admin updated user role");
   res.json({ user });
 }
 
@@ -45,5 +47,6 @@ export async function updateUserStatus(req, res) {
   user.isActive = isActive;
   await user.save();
   if (!isActive) disconnectUserSockets(user.id);
+  logger.info({ event: "admin_user_status_changed", targetUserId: user.id, isActive: user.isActive, userId: req.user.id }, "Admin updated user status");
   res.json({ user });
 }

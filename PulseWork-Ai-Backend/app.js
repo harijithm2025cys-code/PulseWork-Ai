@@ -16,7 +16,7 @@ import projectRouter from "./routes/projectRouter.js";
 import commentRouter from "./routes/commentRouter.js";
 import { notFound, errorHandler } from "./middleware/errorMiddleware.js";
 import { getCloudinaryHealthStatus, refreshCloudinaryHealth } from "./services/dependencyHealth.js";
-import { configureLogger } from "./services/logger.js";
+import { configureLogger } from "./config/logger.js";
 
 const app = express();
 const environment = validateEnv();

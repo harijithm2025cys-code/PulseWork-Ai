@@ -15,7 +15,7 @@ import { dateAtEndOfDay, DEFAULT_TIME_ZONE, normalizeTimeZone } from "../service
 import { withTransaction } from "../services/transactions.js";
 import { canManageTeam, isTeamMember } from "../services/teamAccess.js";
 import { emitNotificationEvent, emitTaskEvent } from "../services/realtime.js";
-import { logger } from "../services/logger.js";
+import { logger } from "../config/logger.js";
 
 const notFound = (res) => res.status(404).json({ message: "Task not found" });
 
@@ -301,6 +301,7 @@ export async function createTask(req, res) {
     });
     publishNotificationEvents(notificationEvents);
     await emitTaskEvent("task:created", task);
+    logger.info({ event: "task_created", taskId: String(task._id), teamId: String(task.teamId), userId: req.user.id }, "Task created");
     res.status(201).json({ task });
   } catch (error) {
     if (uploaded) {
@@ -528,6 +529,7 @@ export async function updateTask(req, res) {
   if (!updatedTask) return notFound(res);
   publishNotificationEvents(notificationEvents);
   await emitTaskEvent("task:updated", updatedTask);
+  logger.info({ event: "task_updated", taskId: String(updatedTask._id), teamId: String(updatedTask.teamId), userId: req.user.id }, "Task updated");
   res.json({ task: updatedTask });
 }
 
@@ -564,5 +566,6 @@ export async function deleteTask(req, res) {
     await deleteCloudinaryAsset(task.imagePublicId, task.imageResourceType || "image")
       .catch((error) => logger.error({ err: error, publicId: task.imagePublicId }, "Could not remove deleted task image"));
   }
+  logger.info({ event: "task_deleted", taskId: String(task._id), teamId: String(task.teamId), userId: req.user.id }, "Task deleted");
   res.json({ message: "Task deleted" });
 }

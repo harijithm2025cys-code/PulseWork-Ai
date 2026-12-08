@@ -1,4 +1,4 @@
-import { logger } from "./logger.js";
+import { securityLogger } from "../config/logger.js";
 
 export function logSecurityEvent(type, req, extra = {}) {
   const safeExtra = Object.fromEntries(
@@ -11,10 +11,10 @@ export function logSecurityEvent(type, req, extra = {}) {
     type,
     ip: req.ip || req.socket?.remoteAddress || "unknown",
     method: req.method,
-    path: (req.originalUrl || req.path).split("?")[0],
+    path: (req.originalUrl || req.path || "").split("?")[0],
     requestId: req.id,
     ...(req.user?.id && { userId: req.user.id }),
     ...safeExtra,
   };
-  logger.warn(event, "security event");
+  securityLogger.warn(event, "security event");
 }

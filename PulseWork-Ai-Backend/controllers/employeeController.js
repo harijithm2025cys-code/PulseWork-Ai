@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import Employee from "../model/employee.js";
 import Task from "../model/Task.js";
 import User from "../model/User.js";
+import { logger } from "../config/logger.js";
 
 async function validateUserLink(userId, email, currentEmployeeId) {
   if (!userId) return null;
@@ -61,6 +62,7 @@ export async function createEmployee(req, res) {
     designation: fields.designation || fields.role || "Member",
     ...(link?.userId && { userId: link.userId }),
   });
+  logger.info({ event: "employee_created", employeeId: String(employee._id), userId: req.user.id }, "Employee created");
   res.status(201).json({ employee });
 }
 
@@ -84,6 +86,7 @@ export async function updateEmployee(req, res) {
   if (updates.status === "active") updates.onboardingStatus = "approved";
   Object.assign(employee, updates);
   await employee.save();
+  logger.info({ event: "employee_updated", employeeId: String(employee._id), userId: req.user.id }, "Employee updated");
   res.json({ employee });
 }
 
@@ -99,9 +102,11 @@ export async function deleteEmployee(req, res) {
   if (hasTasks) {
     employee.status = "inactive";
     await employee.save();
+    logger.info({ event: "employee_deleted", employeeId: String(employee._id), deactivated: true, userId: req.user.id }, "Employee deactivated");
     return res.json({ message: "Employee has task history and was deactivated instead", employee });
   }
 
   await employee.deleteOne();
+  logger.info({ event: "employee_deleted", employeeId: String(employee._id), deactivated: false, userId: req.user.id }, "Employee deleted");
   res.json({ message: "Employee deleted" });
 }

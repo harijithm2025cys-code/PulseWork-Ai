@@ -10,6 +10,7 @@ import { AIProviderError, generateAIText } from "../services/aiProvider.js";
 import { buildAppUrl, isEmailDeliveryConfigured, sendEmail } from "../services/emailDelivery.js";
 import { hashOneTimeToken } from "../services/oneTimeAuthTokens.js";
 import { randomBytes } from "node:crypto";
+import { logger } from "../config/logger.js";
 
 const notFound = (res) => res.status(404).json({ message: "Team not found" });
 const forbidden = (res) => res.status(403).json({ message: "Only a team owner or manager can manage this team" });
@@ -120,6 +121,7 @@ export async function suggestTeamAssignees(req, res) {
     || a.name.localeCompare(b.name));
   if (!ranking.length) return res.json({ suggestions: [] });
 
+  const startedAt = Date.now();
   try {
     const prompt = JSON.stringify({
       title: req.body.title || null,
@@ -140,6 +142,7 @@ export async function suggestTeamAssignees(req, res) {
       || parsed.explanations.some((item, index) => item.rank !== index + 1 || typeof item.text !== "string")) {
       return res.status(502).json({ message: "AI returned an invalid workload explanation. Please try again." });
     }
+    logger.info({ event: "ai_request", type: "assignee-suggestions", durationMs: Date.now() - startedAt, userId: req.user.id }, "AI request completed");
     res.json({
       suggestions: ranking.map((suggestion, index) => ({
         ...suggestion,

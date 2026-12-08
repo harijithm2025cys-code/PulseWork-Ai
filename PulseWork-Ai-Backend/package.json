@@ -12,7 +12,8 @@
     "db:reset": "node scripts/dbReset.js",
     "db:migrate-task-due-dates": "node scripts/migrateTaskDueDates.js",
     "db:migrate-task-assignments": "node scripts/migrateTaskAssignments.js",
-    "user:set-role": "node scripts/setUserRole.js"
+    "user:set-role": "node scripts/setUserRole.js",
+    "logs:tail": "node scripts/tailLogs.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -29,12 +30,14 @@
     "pdf-parse": "^2.4.5",
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",
+    "pino-roll": "^4.0.0",
     "rate-limit-redis": "^6.0.2",
     "redis": "^6.4.0",
     "socket.io": "^4.8.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "mongodb-memory-server": "^11.4.0"
+    "mongodb-memory-server": "^11.4.0",
+    "pino-pretty": "^13.2.0"
   }
 }

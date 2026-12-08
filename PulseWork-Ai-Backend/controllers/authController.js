@@ -21,7 +21,7 @@ import {
 import { clearRefreshCookies, getRefreshCookie, setRefreshCookies } from "../services/authCookies.js";
 import { buildAppUrl, isEmailDeliveryConfigured, sendEmail } from "../services/emailDelivery.js";
 import { createOneTimeAuthToken, hashOneTimeToken } from "../services/oneTimeAuthTokens.js";
-import { logger } from "../services/logger.js";
+import { logger } from "../config/logger.js";
 
 const configuredBcryptCost = Number.parseInt(process.env.BCRYPT_COST || "12", 10);
 const BCRYPT_COST = Number.isFinite(configuredBcryptCost)
@@ -111,6 +111,7 @@ export async function register(req, res) {
     error.message = "Your account was created, but the verification email could not be sent. Request a new link from sign in.";
     throw error;
   }
+  logger.info({ event: "user_registered", userId: String(user._id || user.id) }, "User registered");
   res.status(201).json({ user, token: createAccessToken(user) });
 }
 
@@ -129,6 +130,7 @@ export async function login(req, res) {
   }
   const refresh = await createRefreshSession(user._id || user.id);
   setRefreshCookies(res, refresh.token);
+  logger.info({ event: "login_success", userId: String(user._id || user.id) }, "User logged in");
   res.json({ user, token: createAccessToken(user, refresh.familyId) });
 }
 
@@ -141,6 +143,7 @@ export async function logout(req, res) {
   await revokeRefreshFamily(req.auth.familyId);
   clearRefreshCookies(res);
   disconnectUserSockets(req.user.id);
+  logger.info({ event: "logout", userId: req.user.id }, "User logged out");
   res.json({ message: "Logged out. Access token revoked." });
 }
 

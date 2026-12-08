@@ -4,7 +4,7 @@ import { Readable } from "node:stream";
 import File from "../model/File.js";
 import { uploadDir } from "../middleware/uploadMiddleware.js";
 import { deleteCloudinaryAsset, fetchCloudinaryAsset, uploadToCloudinary } from "../services/cloudinaryStorage.js";
-import { logger } from "../services/logger.js";
+import { logger } from "../config/logger.js";
 
 // POST /api/uploads   (form-data, field name "file")
 export async function uploadFile(req, res) {
@@ -22,6 +22,7 @@ export async function uploadFile(req, res) {
       url: uploaded.secure_url,
       uploadedBy: req.user.id,
     });
+    logger.info({ event: "file_uploaded", fileId: String(file._id), mimetype: file.mimetype, size: file.size, userId: req.user.id }, "File uploaded");
     res.status(201).json({ file });
   } catch (error) {
     await deleteCloudinaryAsset(uploaded.public_id, uploaded.resource_type)
@@ -72,5 +73,6 @@ export async function deleteFile(req, res) {
     });
   }
   await file.deleteOne();
+  logger.info({ event: "file_deleted", fileId: String(file._id), userId: req.user.id }, "File deleted");
   res.json({ message: "File deleted" });
 }

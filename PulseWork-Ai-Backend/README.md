@@ -71,6 +71,9 @@ Set values in `.env`:
 | `OPENAI_API_KEY` | OpenAI key, required when `AI_PROVIDER=openai` |
 | `OPENAI_MODEL` | OpenAI model; defaults to `gpt-4o-mini` |
 | `LOG_LEVEL` | Pino log level; defaults to `info` |
+| `LOG_DIR` | Directory for daily rotating log files; defaults to `logs` |
+| `LOG_RETENTION_DAYS` | Number of days to keep rotated logs; defaults to `14` |
+| `LOG_TO_CONSOLE` | Set `true` or `false` to override console logging (default on in development) |
 
 Never put credentials in the frontend or commit `.env`. Gemini was tested with mocked provider responses in the automated tests; no live Gemini request or key-validity check is claimed.
 
@@ -261,6 +264,21 @@ flowchart LR
 3. Rotate `JWT_SECRET` during a planned rollout: all existing access tokens become invalid. Refresh sessions can mint new access tokens after restart; if compromise is suspected, also revoke refresh-token families in the database using the approved incident procedure.
 4. For a provider-key compromise, revoke the old key at that provider, deploy the replacement, and confirm the integration before closing the incident.
 5. Record the rotation time and owner without recording the secret value. Keep backups encrypted and restrict access.
+
+## Logging
+
+PulseWork uses Pino (`config/logger.js`) with daily `pino-roll` file rotation in `LOG_DIR` (defaults to `logs/`):
+
+- `logs/app.YYYY-MM-DD.1.log`: all logs at `LOG_LEVEL` and above (default `info`), including HTTP requests, business events, errors, and security events.
+- `logs/error.YYYY-MM-DD.1.log`: `error` and `fatal` entries with request ID, method, path, user ID (when authenticated), and stack trace.
+- `logs/security.YYYY-MM-DD.1.log`: security events written by `logSecurityEvent` (such as failed logins, unauthorized access, forbidden actions, rate limits, and refresh-token reuse).
+
+Logs are formatted as one JSON object per line (`time` in ISO format, `level`, `message`, and context fields). Sensitive values (`password`, `token`, `refreshToken`, `authorization`, `cookie`, `JWT_SECRET`, `GEMINI_API_KEY`, `CLOUDINARY_API_SECRET`, `MONGODB_URI`, and related credentials) are redacted before writing, and `/api/health` is skipped in HTTP request logs.
+
+- **Rotation & retention**: files rotate daily and retain `LOG_RETENTION_DAYS` days (default `14`).
+- **Console output**: `pino-pretty` prints to stdout in development by default; set `LOG_TO_CONSOLE=true` or `false` to override.
+- **Inspect today's logs**: `npm run logs:tail` (or `npm run logs:tail -- error` / `npm run logs:tail -- security`) prints the last 50 lines.
+- **Never commit logs**: `logs/` and `*.log` are gitignored (only `logs/.gitkeep` is tracked).
 
 ## Repository layout
 
