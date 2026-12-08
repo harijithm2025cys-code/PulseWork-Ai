@@ -54,7 +54,7 @@ const envSchema = z.object({
     (value) => value.startsWith("redis://") || value.startsWith("rediss://"),
     "must use redis:// or rediss://"
   ).optional(),
-  LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
+  LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "http", "verbose", "debug", "trace", "silly", "silent"]).default("info"),
   LOG_DIR: z.string().trim().min(1).default("logs"),
   LOG_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(14),
   LOG_TO_CONSOLE: z.enum(["true", "false"]).optional(),

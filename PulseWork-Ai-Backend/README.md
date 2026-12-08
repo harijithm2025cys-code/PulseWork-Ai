@@ -7,6 +7,7 @@ PulseWork AI is a project and workforce task manager with JWT bearer authenticat
 - Node.js 22, Express 5 (ES modules)
 - MongoDB with Mongoose
 - Zod 4 validation, bcryptjs password hashing, HS256 JWT bearer tokens
+- Winston + `winston-daily-rotate-file` logging
 - React, Vite, Tailwind CSS frontend
 - Cloudinary uploads and optional Gemini AI
 
@@ -70,7 +71,7 @@ Set values in `.env`:
 | `GEMINI_MODEL` | Gemini model; defaults to `gemini-2.5-flash` |
 | `OPENAI_API_KEY` | OpenAI key, required when `AI_PROVIDER=openai` |
 | `OPENAI_MODEL` | OpenAI model; defaults to `gpt-4o-mini` |
-| `LOG_LEVEL` | Pino log level; defaults to `info` |
+| `LOG_LEVEL` | Winston log level (`error`, `warn`, `info`, `http`, `debug`; defaults to `info` in production / `debug` otherwise) |
 | `LOG_DIR` | Directory for daily rotating log files; defaults to `logs` |
 | `LOG_RETENTION_DAYS` | Number of days to keep rotated logs; defaults to `14` |
 | `LOG_TO_CONSOLE` | Set `true` or `false` to override console logging (default on in development) |
@@ -267,16 +268,17 @@ flowchart LR
 
 ## Logging
 
-PulseWork uses Pino (`config/logger.js`) with daily `pino-roll` file rotation in `LOG_DIR` (defaults to `logs/`):
+PulseWork uses Winston (`config/logger.js`) with `winston-daily-rotate-file` in `LOG_DIR` (defaults to `logs/`):
 
-- `logs/app.YYYY-MM-DD.1.log`: all logs at `LOG_LEVEL` and above (default `info`), including HTTP requests, business events, errors, and security events.
-- `logs/error.YYYY-MM-DD.1.log`: `error` and `fatal` entries with request ID, method, path, user ID (when authenticated), and stack trace.
-- `logs/security.YYYY-MM-DD.1.log`: security events written by `logSecurityEvent` (such as failed logins, unauthorized access, forbidden actions, rate limits, and refresh-token reuse).
+- `logs/app-YYYY-MM-DD.log`: all logs at `LOG_LEVEL` and above, including HTTP requests, business events, errors, and security events.
+- `logs/error-YYYY-MM-DD.log`: `error` entries with request ID, method, path, user ID (when authenticated), and stack trace.
+- `logs/security-YYYY-MM-DD.log`: security events written by `logSecurityEvent` (failed logins, unauthorized access, forbidden actions, rate limits, and refresh-token reuse).
+- `logs/exceptions-YYYY-MM-DD.log` & `logs/rejections-YYYY-MM-DD.log`: uncaught exceptions and unhandled promise rejections.
 
-Logs are formatted as one JSON object per line (`time` in ISO format, `level`, `message`, and context fields). Sensitive values (`password`, `token`, `refreshToken`, `authorization`, `cookie`, `JWT_SECRET`, `GEMINI_API_KEY`, `CLOUDINARY_API_SECRET`, `MONGODB_URI`, and related credentials) are redacted before writing, and `/api/health` is skipped in HTTP request logs.
+Logs are formatted as one JSON object per line (`timestamp`, `level`, `message`, and context fields). Sensitive values (`password`, `token`, `refreshToken`, `authorization`, `cookie`, `JWT_SECRET`, `GEMINI_API_KEY`, `CLOUDINARY_API_SECRET`, `MONGODB_URI`, and related credentials) are redacted before writing, and `/api/health` is skipped in HTTP request logs.
 
-- **Rotation & retention**: files rotate daily and retain `LOG_RETENTION_DAYS` days (default `14`).
-- **Console output**: `pino-pretty` prints to stdout in development by default; set `LOG_TO_CONSOLE=true` or `false` to override.
+- **Rotation & retention**: files rotate daily (`maxSize: 20m`) and retain `LOG_RETENTION_DAYS` days (default `14`).
+- **Console output**: colorized console logs print in development by default; set `LOG_TO_CONSOLE=true` or `false` to override.
 - **Inspect today's logs**: `npm run logs:tail` (or `npm run logs:tail -- error` / `npm run logs:tail -- security`) prints the last 50 lines.
 - **Never commit logs**: `logs/` and `*.log` are gitignored (only `logs/.gitkeep` is tracked).
 

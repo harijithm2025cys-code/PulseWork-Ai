@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 const ALLOWED_STREAMS = new Set(["app", "error", "security"]);
@@ -19,19 +19,13 @@ if (!existsSync(logDir)) {
 const now = new Date();
 const pad = (value) => String(value).padStart(2, "0");
 const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+const targetFile = path.join(logDir, `${requested}-${today}.log`);
 
-const candidates = readdirSync(logDir)
-  .filter((name) => (
-    name.startsWith(`${requested}.${today}.`) || name === `${requested}-${today}.log`
-  ) && name.endsWith(".log"))
-  .sort();
-
-if (!candidates.length) {
-  console.log(`No ${requested} log file found for ${today} in "${logDir}".`);
+if (!existsSync(targetFile)) {
+  console.log(`No ${requested} log file found for ${today} at "${targetFile}".`);
   process.exit(0);
 }
 
-const targetFile = path.join(logDir, candidates[candidates.length - 1]);
 const lines = readFileSync(targetFile, "utf8").split(/\r?\n/).filter(Boolean);
 for (const line of lines.slice(-50)) {
   console.log(line);

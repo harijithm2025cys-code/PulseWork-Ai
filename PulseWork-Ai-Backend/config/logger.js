@@ -1,52 +1,73 @@
-import { once } from "node:events";
-import { mkdirSync } from "node:fs";
+import fs from "node:fs";
 import path from "node:path";
-import pino from "pino";
-import pinoRoll from "pino-roll";
+import winston from "winston";
+import DailyRotateFile from "winston-daily-rotate-file";
 
 /*
- * Chose Pino (`pino` + `pino-http` + `pino-roll` + `pino-pretty`) over Winston:
- * - Pino is already integrated with Express 5 via `pino-http` and has very low overhead.
- * - `fast-redact` redacts sensitive keys across top-level and nested objects before serialization.
- * - `pino-roll` rotates daily log files natively with retention limits and `flushSync` support.
+ * Winston + winston-daily-rotate-file configuration (matching the demo11 pattern):
+ * - Automatically creates the logs directory if missing.
+ * - Rotates app, error, security, exception, and rejection logs daily.
+ * - Prints colorized logs to the console in development.
+ * - Redacts sensitive credentials and headers before formatting JSON lines.
  */
 
 const DEFAULT_RETENTION_DAYS = 14;
 
-export const REDACT_PATHS = [
+export const SENSITIVE_KEYS = new Set([
   "password",
-  "*.password",
-  "*.*.password",
   "token",
-  "*.token",
-  "*.*.token",
-  "refreshToken",
-  "*.refreshToken",
+  "refreshtoken",
   "authorization",
-  "*.authorization",
-  "req.headers.authorization",
-  "headers.authorization",
   "cookie",
-  "*.cookie",
-  "req.headers.cookie",
-  "headers.cookie",
-  "JWT_SECRET",
-  "*.JWT_SECRET",
-  "GEMINI_API_KEY",
-  "*.GEMINI_API_KEY",
-  "CLOUDINARY_API_SECRET",
-  "*.CLOUDINARY_API_SECRET",
-  "MONGODB_URI",
-  "*.MONGODB_URI",
-  "MONGO_URI",
-  "*.MONGO_URI",
-  "MONGODB_PASSWORD",
-  "*.MONGODB_PASSWORD",
-  "RESEND_API_KEY",
-  "*.RESEND_API_KEY",
-  "OPENAI_API_KEY",
-  "*.OPENAI_API_KEY",
-];
+  "jwt_secret",
+  "gemini_api_key",
+  "cloudinary_api_secret",
+  "mongodb_uri",
+  "mongo_uri",
+  "mongodb_password",
+  "resend_api_key",
+  "openai_api_key",
+]);
+
+function redactValue(value, seen = new WeakSet()) {
+  if (value === null || typeof value !== "object") return value;
+  if (value instanceof Date) return value;
+  if (value instanceof Error) {
+    return {
+      type: value.name,
+      message: value.message,
+      stack: value.stack,
+    };
+  }
+  if (seen.has(value)) return "[Circular]";
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    return value.map((item) => redactValue(item, seen));
+  }
+
+  const output = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (SENSITIVE_KEYS.has(key.toLowerCase())) {
+      output[key] = "[REDACTED]";
+    } else {
+      output[key] = redactValue(entry, seen);
+    }
+  }
+  return output;
+}
+
+const redactSensitiveFormat = winston.format((info) => {
+  for (const [key, value] of Object.entries(info)) {
+    if (key === "level" || key === "message" || key === "timestamp") continue;
+    if (SENSITIVE_KEYS.has(key.toLowerCase())) {
+      info[key] = "[REDACTED]";
+    } else if (value && typeof value === "object") {
+      info[key] = redactValue(value);
+    }
+  }
+  return info;
+});
 
 function parseRetentionDays(value) {
   const parsed = Number.parseInt(value || String(DEFAULT_RETENTION_DAYS), 10);
@@ -59,117 +80,166 @@ function shouldLogToConsole(env) {
   return env.NODE_ENV !== "production" && env.NODE_ENV !== "test";
 }
 
-async function createPrettyConsoleStream() {
-  try {
-    const { default: pinoPretty } = await import("pino-pretty");
-    return pinoPretty({
-      colorize: Boolean(process.stdout.isTTY),
-      messageKey: "message",
-      translateTime: "SYS:standard",
-      ignore: "pid,hostname",
-    });
-  } catch {
-    return process.stdout;
-  }
+function normalizeLevel(level) {
+  return level === "fatal" ? "error" : level;
 }
 
-export async function createLoggerInstance(options = {}) {
-  const env = options.env || process.env;
-  const level = options.level || env.LOG_LEVEL || "info";
-  const logDir = path.resolve(process.cwd(), options.logDir || env.LOG_DIR || "logs");
-  const retentionDays = options.retentionDays || parseRetentionDays(env.LOG_RETENTION_DAYS);
-  const consoleEnabled = options.console ?? shouldLogToConsole(env);
-
-  mkdirSync(logDir, { recursive: true });
-
-  const rollOptions = {
-    frequency: "daily",
-    dateFormat: "yyyy-MM-dd",
-    extension: ".log",
-    mkdir: true,
-    limit: {
-      count: Math.max(1, retentionDays - 1),
-      removeOtherLogFiles: true,
-    },
-  };
-
-  const [appStream, errorStream, securityStream, consoleStream] = await Promise.all([
-    pinoRoll({ ...rollOptions, file: path.join(logDir, "app") }),
-    pinoRoll({ ...rollOptions, file: path.join(logDir, "error") }),
-    pinoRoll({ ...rollOptions, file: path.join(logDir, "security") }),
-    consoleEnabled ? createPrettyConsoleStream() : Promise.resolve(null),
-  ]);
-
-  const pinoOptions = {
-    level,
-    base: { service: "pulsework-api" },
-    messageKey: "message",
-    timestamp: pino.stdTimeFunctions.isoTime,
-    formatters: {
-      level: (label) => ({ level: label }),
-    },
-    redact: {
-      paths: REDACT_PATHS,
-      censor: "[REDACTED]",
-    },
-  };
-
-  const fileStreams = [appStream, errorStream, securityStream];
-  await Promise.all(
-    fileStreams.map((stream) => (
-      typeof stream.fd === "number" && stream.fd >= 0 ? null : once(stream, "ready")
-    ))
-  );
-
-  const appStreams = [
-    { level: "trace", stream: appStream },
-    { level: "error", stream: errorStream },
-    ...(consoleStream ? [{ level: "trace", stream: consoleStream }] : []),
-  ];
-  const securityStreams = [
-    { level: "trace", stream: securityStream },
-    { level: "trace", stream: appStream },
-    ...(consoleStream ? [{ level: "trace", stream: consoleStream }] : []),
-  ];
-
-  const appLogger = pino(pinoOptions, pino.multistream(appStreams));
-  const secLogger = pino(pinoOptions, pino.multistream(securityStreams));
-
-  const flushStream = (stream) => {
-    if (typeof stream.flushSync !== "function" || stream.destroyed) return;
-    try {
-      stream.flushSync();
-    } catch {
-      // Ignore streams that have not finished opening or are already closing.
+function wrapWinstonLogger(rawLogger) {
+  const logWith = (level, first, second) => {
+    const mappedLevel = normalizeLevel(level);
+    if (typeof first === "string") {
+      rawLogger.log(mappedLevel, first, second && typeof second === "object" ? second : undefined);
+      return;
     }
+    if (first && typeof first === "object") {
+      const msg = typeof second === "string" ? second : first.message || "log event";
+      rawLogger.log(mappedLevel, msg, first);
+      return;
+    }
+    rawLogger.log(mappedLevel, String(first ?? ""));
   };
 
   return {
+    raw: rawLogger,
+    get level() {
+      return rawLogger.level;
+    },
+    set level(nextLevel) {
+      rawLogger.level = normalizeLevel(nextLevel);
+    },
+    fatal: (first, second) => logWith("error", first, second),
+    error: (first, second) => logWith("error", first, second),
+    warn: (first, second) => logWith("warn", first, second),
+    info: (first, second) => logWith("info", first, second),
+    http: (first, second) => logWith("http", first, second),
+    debug: (first, second) => logWith("debug", first, second),
+  };
+}
+
+export function createLoggerInstance(options = {}) {
+  const env = options.env || process.env;
+  const level = normalizeLevel(options.level || env.LOG_LEVEL || (env.NODE_ENV === "production" ? "info" : "debug"));
+  const logDir = path.resolve(process.cwd(), options.logDir || env.LOG_DIR || "logs");
+  const retentionDays = options.retentionDays || parseRetentionDays(env.LOG_RETENTION_DAYS);
+  const consoleEnabled = options.console ?? shouldLogToConsole(env);
+  const registerHandlers = options.registerProcessHandlers ?? false;
+
+  if (!fs.existsSync(logDir)) {
+    fs.mkdirSync(logDir, { recursive: true });
+  }
+
+  const logFormat = winston.format.combine(
+    redactSensitiveFormat(),
+    winston.format.timestamp(),
+    winston.format.errors({ stack: true }),
+    winston.format.json()
+  );
+
+  const maxFiles = `${retentionDays}d`;
+  const appTransport = new DailyRotateFile({
+    filename: path.join(logDir, "app-%DATE%.log"),
+    datePattern: "YYYY-MM-DD",
+    maxSize: "20m",
+    maxFiles,
+  });
+  const errorTransport = new DailyRotateFile({
+    filename: path.join(logDir, "error-%DATE%.log"),
+    datePattern: "YYYY-MM-DD",
+    level: "error",
+    maxSize: "20m",
+    maxFiles,
+  });
+  const securityTransport = new DailyRotateFile({
+    filename: path.join(logDir, "security-%DATE%.log"),
+    datePattern: "YYYY-MM-DD",
+    maxSize: "20m",
+    maxFiles,
+  });
+
+  const consoleTransport = consoleEnabled
+    ? new winston.transports.Console({
+      format: winston.format.combine(
+        winston.format.colorize(),
+        winston.format.simple()
+      ),
+    })
+    : null;
+
+  const appTransports = [
+    appTransport,
+    errorTransport,
+    ...(consoleTransport ? [consoleTransport] : []),
+  ];
+  const securityTransports = [
+    securityTransport,
+    appTransport,
+    ...(consoleTransport ? [consoleTransport] : []),
+  ];
+
+  const rawAppLogger = winston.createLogger({
+    level,
+    defaultMeta: { service: "pulsework-api" },
+    format: logFormat,
+    transports: appTransports,
+    ...(registerHandlers && {
+      exceptionHandlers: [
+        new DailyRotateFile({
+          filename: path.join(logDir, "exceptions-%DATE%.log"),
+          datePattern: "YYYY-MM-DD",
+          maxFiles: "30d",
+        }),
+      ],
+      rejectionHandlers: [
+        new DailyRotateFile({
+          filename: path.join(logDir, "rejections-%DATE%.log"),
+          datePattern: "YYYY-MM-DD",
+          maxFiles: "30d",
+        }),
+      ],
+    }),
+  });
+
+  const rawSecurityLogger = winston.createLogger({
+    level,
+    defaultMeta: { service: "pulsework-api" },
+    format: logFormat,
+    transports: securityTransports,
+  });
+
+  const fileTransports = [appTransport, errorTransport, securityTransport];
+
+  return {
     logDir,
-    logger: appLogger,
-    securityLogger: secLogger,
+    logger: wrapWinstonLogger(rawAppLogger),
+    securityLogger: wrapWinstonLogger(rawSecurityLogger),
     configureLogger(nextLevel) {
-      appLogger.level = nextLevel;
-      secLogger.level = nextLevel;
+      const normalized = normalizeLevel(nextLevel);
+      rawAppLogger.level = normalized;
+      rawSecurityLogger.level = normalized;
     },
     flush() {
-      for (const stream of fileStreams) flushStream(stream);
+      // Trigger rotation stream flush if supported; close() awaits full drain.
+      for (const transport of fileTransports) {
+        if (typeof transport.logStream?.flush === "function") transport.logStream.flush();
+      }
     },
     async close() {
-      for (const stream of fileStreams) {
-        flushStream(stream);
-        if (typeof stream.end === "function" && !stream.destroyed) {
-          await new Promise((resolve) => {
-            stream.once("close", resolve);
-            stream.end();
-          });
-        }
-      }
+      await Promise.all(
+        fileTransports.map((transport) => new Promise((resolve) => {
+          const stream = transport.logStream;
+          if (!stream || stream.closed || stream.destroyed) return resolve();
+          stream.once("finish", resolve);
+          stream.once("close", resolve);
+          stream.end();
+        }))
+      );
     },
   };
 }
 
-const active = await createLoggerInstance();
+const active = createLoggerInstance({
+  registerProcessHandlers: process.env.NODE_TEST_CONTEXT === undefined,
+});
 
 export const logger = active.logger;
 export const securityLogger = active.securityLogger;

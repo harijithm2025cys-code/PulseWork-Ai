@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import os from "node:os";
 import path from "node:path";
 
-const tempRoot = mkdtempSync(path.join(os.tmpdir(), "pulsework-logs-"));
+const tempRoot = mkdtempSync(path.join(os.tmpdir(), "pulsework-winston-logs-"));
 const appLogDir = path.join(tempRoot, "http-logs");
 
 process.env.JWT_SECRET = "test_secret_test_secret_test_secret_123";
@@ -12,7 +12,7 @@ process.env.CORS_ORIGINS = "http://localhost:5173";
 process.env.LOG_DIR = appLogDir;
 process.env.LOG_TO_CONSOLE = "false";
 
-const { closeLogger, createLoggerInstance, flushLogger } = await import("../config/logger.js");
+const { closeLogger, createLoggerInstance } = await import("../config/logger.js");
 const { default: app } = await import("../app.js");
 const { default: User } = await import("../model/User.js");
 
@@ -20,8 +20,8 @@ let server;
 let base;
 
 function findLogFile(dir, prefix) {
-  const files = readdirSync(dir).filter((name) => name.startsWith(`${prefix}.`) && name.endsWith(".log"));
-  assert.ok(files.length > 0, `Expected ${prefix}.*.log file in ${dir}`);
+  const files = readdirSync(dir).filter((name) => name.startsWith(`${prefix}-`) && name.endsWith(".log"));
+  assert.ok(files.length > 0, `Expected ${prefix}-*.log file in ${dir}`);
   return path.join(dir, files.sort().pop());
 }
 
@@ -30,6 +30,20 @@ function readJsonLines(filePath) {
     .split(/\r?\n/)
     .filter(Boolean)
     .map((line) => JSON.parse(line));
+}
+
+async function waitForFileLine(dir, prefix, predicate, timeoutMs = 1500) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const files = readdirSync(dir).filter((name) => name.startsWith(`${prefix}-`) && name.endsWith(".log"));
+    if (files.length) {
+      const entries = readJsonLines(path.join(dir, files.sort().pop()));
+      const match = entries.find(predicate);
+      if (match) return match;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`Timed out waiting for matching log entry in ${prefix}-*.log`);
 }
 
 before(async () => {
@@ -47,7 +61,7 @@ test("logger creates logs directory automatically and routes info, error, and se
   const customDir = path.join(tempRoot, "nested", "logs");
   assert.equal(existsSync(customDir), false);
 
-  const instance = await createLoggerInstance({
+  const instance = createLoggerInstance({
     logDir: customDir,
     level: "info",
     retentionDays: 14,
@@ -59,13 +73,13 @@ test("logger creates logs directory automatically and routes info, error, and se
     instance.logger.info({ event: "custom_info" }, "Info entry");
     instance.logger.error({ err: new Error("Boom"), requestId: "req-1" }, "Error entry");
     instance.securityLogger.warn({ type: "failed_login", requestId: "req-2" }, "Security entry");
-    instance.flush();
+    await instance.close();
 
     const appEntries = readJsonLines(findLogFile(customDir, "app"));
     const errorEntries = readJsonLines(findLogFile(customDir, "error"));
     const securityEntries = readJsonLines(findLogFile(customDir, "security"));
 
-    assert.ok(appEntries.some((entry) => entry.message === "Info entry" && entry.level === "info" && /^\d{4}-\d{2}-\d{2}T/.test(entry.time)));
+    assert.ok(appEntries.some((entry) => entry.message === "Info entry" && entry.level === "info" && Boolean(entry.timestamp)));
     assert.ok(appEntries.some((entry) => entry.message === "Error entry"));
     assert.ok(appEntries.some((entry) => entry.message === "Security entry"));
 
@@ -76,13 +90,13 @@ test("logger creates logs directory automatically and routes info, error, and se
     assert.equal(securityEntries.length, 1);
     assert.equal(securityEntries[0].type, "failed_login");
   } finally {
-    await instance.close();
+    await instance.close().catch(() => {});
   }
 });
 
 test("logger redacts passwords, tokens, auth headers, cookies, and secret keys", async () => {
   const redactDir = path.join(tempRoot, "redact-logs");
-  const instance = await createLoggerInstance({
+  const instance = createLoggerInstance({
     logDir: redactDir,
     level: "info",
     console: false,
@@ -107,7 +121,7 @@ test("logger redacts passwords, tokens, auth headers, cookies, and secret keys",
       CLOUDINARY_API_SECRET: "cloudinary-secret-value",
       MONGODB_URI: "mongodb+srv://user:pass@cluster.example.net/db",
     }, "Redaction test");
-    instance.flush();
+    await instance.close();
 
     const rawLog = readFileSync(findLogFile(redactDir, "app"), "utf8");
     for (const secret of [
@@ -134,14 +148,13 @@ test("logger redacts passwords, tokens, auth headers, cookies, and secret keys",
     assert.equal(entry.CLOUDINARY_API_SECRET, "[REDACTED]");
     assert.equal(entry.MONGODB_URI, "[REDACTED]");
   } finally {
-    await instance.close();
+    await instance.close().catch(() => {});
   }
 });
 
 test("failed login writes to security log and 500 error writes to error log without leaking stack", async () => {
   const originalFindOne = User.findOne;
   try {
-    // 1. Failed login -> security log
     User.findOne = () => ({ select: async () => null });
     const failedLoginRes = await fetch(`${base}/api/auth/login`, {
       method: "POST",
@@ -151,7 +164,6 @@ test("failed login writes to security log and 500 error writes to error log with
     assert.equal(failedLoginRes.status, 401);
     assert.ok(failedLoginRes.headers.get("x-request-id"));
 
-    // 2. Unhandled 500 -> error log with stack, clean response body
     User.findOne = () => ({
       select: async () => {
         throw new Error("Simulated database crash");
@@ -169,21 +181,22 @@ test("failed login writes to security log and 500 error writes to error log with
     assert.deepEqual(errorBody, { message: "Server error" });
     assert.equal(JSON.stringify(errorBody).includes("Simulated database crash"), false);
 
-    flushLogger();
+    const securityEntry = await waitForFileLine(
+      appLogDir,
+      "security",
+      (entry) => entry.type === "failed_login" && entry.method === "POST" && entry.path === "/api/auth/login"
+    );
+    assert.equal(securityEntry.type, "failed_login");
 
-    const securityEntries = readJsonLines(findLogFile(appLogDir, "security"));
-    assert.ok(securityEntries.some((entry) => (
-      entry.type === "failed_login"
-      && entry.method === "POST"
-      && entry.path === "/api/auth/login"
-    )));
-
-    const errorEntries = readJsonLines(findLogFile(appLogDir, "error"));
-    const crashEntry = errorEntries.find((entry) => entry.requestId === errorRequestId);
-    assert.ok(crashEntry);
+    const crashEntry = await waitForFileLine(
+      appLogDir,
+      "error",
+      (entry) => entry.requestId === errorRequestId && entry.message === "request failed"
+    );
     assert.equal(crashEntry.method, "POST");
     assert.equal(crashEntry.path, "/api/auth/login");
-    assert.match(crashEntry.err?.stack || "", /Simulated database crash/);
+    assert.match(crashEntry.stack || crashEntry.err?.stack || "", /Simulated database crash/);
+
     const rawErrorLog = readFileSync(findLogFile(appLogDir, "error"), "utf8");
     assert.equal(rawErrorLog.includes("SomePassword123!"), false);
   } finally {

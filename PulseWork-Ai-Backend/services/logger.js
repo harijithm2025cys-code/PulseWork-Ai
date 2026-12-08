@@ -5,6 +5,6 @@ export {
   flushLogger,
   logDir,
   logger,
-  REDACT_PATHS,
+  SENSITIVE_KEYS,
   securityLogger,
 } from "../config/logger.js";
