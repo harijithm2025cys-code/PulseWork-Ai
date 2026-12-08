@@ -109,14 +109,17 @@ async function getTaskViewers(task) {
   ]);
   const recipients = new Set();
   if (memberIds.has(String(task.createdBy))) recipients.add(String(task.createdBy));
+  if (team?.createdBy) recipients.add(String(team.createdBy));
   for (const admin of administrators) recipients.add(String(admin._id));
   for (const member of team?.memberRoles || []) {
     if (member.role === "owner" || member.role === "manager") recipients.add(String(member.userId));
   }
   const assignedEmployeeId = task.assignedTo?._id || task.assignedTo;
   if (assignedEmployeeId) {
-    const employee = await Employee.findById(assignedEmployeeId).select("userId");
-    if (employee?.userId && memberIds.has(String(employee.userId))) recipients.add(String(employee.userId));
+    const employee = await Employee.findById(assignedEmployeeId).select("userId status");
+    if (employee?.userId && employee.status !== "inactive" && memberIds.has(String(employee.userId))) {
+      recipients.add(String(employee.userId));
+    }
   }
   return recipients;
 }
