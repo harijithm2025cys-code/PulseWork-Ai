@@ -1,8 +1,9 @@
 node_modules
 .env
-uploads/*
-!uploads/.gitkeep
-logs/*
-!logs/.gitkeep
+PulseWork-Ai-Backend/uploads/*
+!PulseWork-Ai-Backend/uploads/.gitkeep
+PulseWork-Ai-Backend/logs/*
+!PulseWork-Ai-Backend/logs/.gitkeep
 *.log
+*-audit.json
 **/dist/
