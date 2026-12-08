@@ -77,8 +77,15 @@ function Dashboard() {
   const [scope, setScope] = useState(isAdmin ? "team" : "mine");
   const [teams, setTeams] = useState([]);
   const [teamError, setTeamError] = useState("");
-  const { tasks, loading, error, updateTaskStatus, deleteTask } = useTasks(scope);
   const [filter, setFilter] = useState("All");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const { tasks, pagination, loading, error, updateTaskStatus, deleteTask } = useTasks(scope, {
+    search,
+    status: filter,
+    page,
+    limit: 20,
+  });
   const today = todayStr();
   const userName = session?.user?.name || "there";
 
@@ -141,21 +148,31 @@ function Dashboard() {
               <h2 className={`text-lg font-semibold ${heading}`}>{currentScope}</h2>
               <nav className="mt-3 flex flex-wrap gap-2" aria-label="Task scope">
                 {scopes.map((item) => (
-                  <button key={item.id} onClick={() => setScope(item.id)}
+                  <button key={item.id} onClick={() => { setScope(item.id); setPage(1); }}
                     className={`rounded-full px-3 py-1.5 text-xs transition ${scope === item.id ? "bg-mist text-ink" : "text-mist/60 hover:bg-mist/10"}`}>
                     {item.label}
                   </button>
                 ))}
               </nav>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => { setSearch(event.target.value); setPage(1); }}
+                placeholder="Search tasks..."
+                aria-label="Search tasks"
+                className="rounded-full border border-mist/15 bg-ink px-3 py-1.5 text-sm text-mist placeholder:text-mist/40"
+              />
               {["All", ...statuses].map((f) => (
-                <button key={f} onClick={() => setFilter(f)}
+                <button key={f} onClick={() => { setFilter(f); setPage(1); }}
                   className={`rounded-full px-4 py-1.5 text-sm transition ${filter === f ? "bg-mist text-ink" : "text-mist/60 hover:bg-mist/10"}`}>
                   {f}
                 </button>
               ))}
-              <Link to="/tasks" className={`${btn.base} ${btn.primary} !px-4 !py-1.5`}><Plus size={16} /> New</Link>
+              {isAdmin && (
+                <Link to="/tasks" className={`${btn.base} ${btn.primary} !px-4 !py-1.5`}><Plus size={16} /> New</Link>
+              )}
             </div>
           </div>
 
@@ -166,7 +183,9 @@ function Dashboard() {
           ) : shown.length === 0 ? (
             <div className="py-12 text-center text-mist/50">
               <p>No tasks here yet.</p>
-              <Link to="/tasks" className="mt-2 inline-block font-semibold text-mist hover:underline">Create your first task</Link>
+              {isAdmin && (
+                <Link to="/tasks" className="mt-2 inline-block font-semibold text-mist hover:underline">Create your first task</Link>
+              )}
             </div>
           ) : (
             <ul className="space-y-3">
@@ -182,7 +201,7 @@ function Dashboard() {
                   className="flex items-center gap-4 rounded-2xl border border-mist/10 bg-ink-deep/60 p-4">
 
                   <div className="min-w-0 flex-1">
-                    <p className={`truncate font-medium ${t.status === "Completed" || t.done ? "text-mist/40 line-through" : ""}`}>{t.title}</p>
+                    <Link to={`/tasks/${t.id}`} className={`block truncate font-medium hover:underline ${t.status === "Completed" || t.done ? "text-mist/40 line-through" : ""}`}>{t.title}</Link>
                     <p className="truncate text-sm text-mist/50">{t.description}</p>
                   </div>
 
@@ -221,6 +240,29 @@ function Dashboard() {
                 );
               })}
             </ul>
+          )}
+          {pagination.totalPages > 1 && (
+            <div className="mt-5 flex items-center justify-between text-xs text-mist/60">
+              <span>Page {pagination.page} of {pagination.totalPages} ({pagination.total} tasks)</span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={pagination.page <= 1}
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                  className="rounded-lg border border-mist/15 px-3 py-1.5 disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={pagination.page >= pagination.totalPages}
+                  onClick={() => setPage((current) => current + 1)}
+                  className="rounded-lg border border-mist/15 px-3 py-1.5 disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
           )}
         </section>
 

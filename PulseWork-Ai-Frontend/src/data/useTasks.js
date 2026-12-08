@@ -9,21 +9,49 @@ export const todayStr = () => toStr(new Date());
 export const formatDate = (s) =>
   new Date(s + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
-export function useTasks(scope = "mine") {
+export function useTasks(scope = "mine", params = {}) {
   const { socket, connectionVersion } = useRealtime();
-  const [result, setResult] = useState({ scope: null, tasks: [], error: "" });
-  const loading = result.scope !== scope;
-  const tasks = result.scope === scope ? result.tasks : [];
-  const error = result.scope === scope ? result.error : "";
+  const { search = "", status = "", page = 1, limit = 50 } = params;
+  const queryKey = `${scope}|${search}|${status}|${page}|${limit}`;
+  const [result, setResult] = useState({
+    queryKey: null,
+    tasks: [],
+    pagination: { page: 1, limit, total: 0, totalPages: 0 },
+    error: "",
+  });
+  const loading = result.queryKey !== queryKey;
+  const tasks = result.queryKey === queryKey ? result.tasks : [];
+  const pagination = result.queryKey === queryKey
+    ? result.pagination
+    : { page, limit, total: 0, totalPages: 0 };
+  const error = result.queryKey === queryKey ? result.error : "";
 
   useEffect(() => {
     let active = true;
+    const query = new URLSearchParams({ scope, page: String(page), limit: String(limit) });
+    if (search.trim()) query.set("search", search.trim());
+    if (status && status !== "All") query.set("status", status);
+
     const fetchTasks = async () => {
       try {
-        const { tasks: savedTasks } = await apiRequest(`/tasks?scope=${encodeURIComponent(scope)}`);
-        if (active) setResult({ scope, tasks: savedTasks, error: "" });
+        const data = await apiRequest(`/tasks?${query.toString()}`);
+        if (active) {
+          setResult({
+            queryKey,
+            tasks: data.tasks,
+            pagination: data.pagination || { page, limit, total: data.tasks.length, totalPages: 1 },
+            error: "",
+          });
+        }
       } catch (requestError) {
-        if (active) setResult({ scope, tasks: [], error: requestError.message });
+        if (active) {
+          setResult({
+            queryKey,
+            tasks: [],
+            pagination: { page, limit, total: 0, totalPages: 0 },
+            error: requestError.message,
+          });
+        }
       }
     };
     const refresh = () => { fetchTasks(); };
@@ -42,29 +70,29 @@ export function useTasks(scope = "mine") {
       socket?.off("task:updated", refresh);
       socket?.off("task:deleted", refresh);
     };
-  }, [scope, socket, connectionVersion]);
+  }, [queryKey, scope, search, status, page, limit, socket, connectionVersion]);
 
-  const updateTaskStatus = async (id, status) => {
+  const updateTaskStatus = async (id, nextStatus) => {
     const previousTask = tasks.find((task) => task.id === id);
     if (!previousTask) return;
-    setResult((current) => current.scope !== scope ? current : {
+    setResult((current) => current.queryKey !== queryKey ? current : {
       ...current,
       tasks: current.tasks.map((item) => item.id === id
-        ? { ...item, status, done: status === "Completed" }
+        ? { ...item, status: nextStatus, done: nextStatus === "Completed" }
         : item),
       error: "",
     });
     try {
       const { task: updatedTask } = await apiRequest(`/tasks/${id}`, {
         method: "PATCH",
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status: nextStatus }),
       });
-      setResult((current) => current.scope !== scope ? current : {
+      setResult((current) => current.queryKey !== queryKey ? current : {
         ...current,
         tasks: current.tasks.map((item) => item.id === id ? updatedTask : item),
       });
     } catch (requestError) {
-      setResult((current) => current.scope !== scope ? current : {
+      setResult((current) => current.queryKey !== queryKey ? current : {
         ...current,
         tasks: current.tasks.map((item) => item.id === id ? previousTask : item),
         error: requestError.message,
@@ -75,14 +103,14 @@ export function useTasks(scope = "mine") {
   const deleteTask = async (id) => {
     try {
       await apiRequest(`/tasks/${id}`, { method: "DELETE" });
-      setResult((current) => current.scope !== scope ? current : {
+      setResult((current) => current.queryKey !== queryKey ? current : {
         ...current,
         tasks: current.tasks.filter((item) => item.id !== id),
       });
     } catch (requestError) {
-      setResult((current) => current.scope !== scope ? current : { ...current, error: requestError.message });
+      setResult((current) => current.queryKey !== queryKey ? current : { ...current, error: requestError.message });
     }
   };
 
-  return { tasks, loading, error, updateTaskStatus, deleteTask };
+  return { tasks, pagination, loading, error, updateTaskStatus, deleteTask };
 }

@@ -10,6 +10,7 @@ const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const AcceptInvitation = lazy(() => import("./pages/AcceptInvitation"));
 const TaskForm = lazy(() => import("./pages/TaskForm"));
+const TaskDetails = lazy(() => import("./pages/TaskDetails"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const AdminUsers = lazy(() => import("./pages/AdminUsers"));
 const EmployeeManagement = lazy(() => import("./pages/EmployeeManagement"));
@@ -48,7 +49,8 @@ function App() {
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/accept-invite" element={<AcceptInvitation />} />
-          <Route path="/tasks" element={<ProtectedPage><TaskForm /></ProtectedPage>} />
+          <Route path="/tasks" element={<ProtectedPage adminOnly><TaskForm /></ProtectedPage>} />
+          <Route path="/tasks/:taskId" element={<ProtectedPage><TaskDetails /></ProtectedPage>} />
           <Route path="/tasks/:taskId/edit" element={<ProtectedPage><TaskForm /></ProtectedPage>} />
           <Route path="/dashboard" element={<ProtectedPage><Dashboard /></ProtectedPage>} />
           <Route path="/ai/planner" element={<ProtectedPage><ProjectPlanner /></ProtectedPage>} />
