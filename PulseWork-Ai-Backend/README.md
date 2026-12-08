@@ -46,7 +46,10 @@ Set values in `.env`:
 |---|---|
 | `NODE_ENV` | Runtime environment (`development`, `test`, or `production`) |
 | `PORT` | API listening port; defaults to `5000` |
-| `MONGODB_URI` | Application database (local MongoDB or Atlas); replaces legacy Mongo settings |
+| `MONGODB_URI` | Primary application database URI (local MongoDB or Atlas) |
+| `MONGO_URI` | Fallback MongoDB URI used if `MONGODB_URI` is unset |
+| `MONGODB_USERNAME` | Optional MongoDB username injected when the URI has no embedded credentials |
+| `MONGODB_PASSWORD` | Optional MongoDB password paired with `MONGODB_USERNAME` |
 | `MONGODB_TEST_URI` | Optional isolated test DB; database name must end in `_test` |
 | `JWT_SECRET` | Random secret of at least 32 characters |
 | `BCRYPT_COST` | bcrypt work factor; defaults to 12 and is clamped to at least 10 |
@@ -71,7 +74,7 @@ Set values in `.env`:
 
 Never put credentials in the frontend or commit `.env`. Gemini was tested with mocked provider responses in the automated tests; no live Gemini request or key-validity check is claimed.
 
-The backend validates environment values at startup. `MONGO_URI`, `MONGODB_USERNAME`, and `MONGODB_PASSWORD` are rejected; place any MongoDB credentials in `MONGODB_URI`. Cloudinary variables must be configured together. Resend's API key and sender must also be configured together.
+The backend validates environment values at startup. `MONGODB_URI` takes precedence if both `MONGODB_URI` and `MONGO_URI` are set; `MONGODB_USERNAME` and `MONGODB_PASSWORD` are applied only when the URI does not already contain credentials. Cloudinary variables must be configured together. Resend's API key and sender must also be configured together.
 
 ## Start the apps
 

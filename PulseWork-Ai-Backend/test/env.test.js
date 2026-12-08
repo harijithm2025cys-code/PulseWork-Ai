@@ -22,11 +22,23 @@ test("runtime validation reports missing required values", () => {
   );
 });
 
-test("legacy Mongo settings are rejected with replacement guidance", () => {
-  assert.throws(
-    () => validateEnv({ ...runtimeEnv, MONGO_URI: runtimeEnv.MONGODB_URI }),
-    /MONGO_URI: is no longer supported/
-  );
+test("MONGO_URI, MONGODB_USERNAME, and MONGODB_PASSWORD are accepted with MONGODB_URI taking precedence", () => {
+  const withEmbedded = validateEnv({
+    MONGODB_URI: "mongodb://embedded:pw@localhost:27017/pulsework",
+    MONGO_URI: "mongodb://127.0.0.1:27017/fallback",
+    MONGODB_USERNAME: "pulsework",
+    MONGODB_PASSWORD: "secret",
+    JWT_SECRET: runtimeEnv.JWT_SECRET,
+  }, { requireRuntime: true });
+  assert.equal(withEmbedded.MONGODB_URI, "mongodb://embedded:pw@localhost:27017/pulsework");
+
+  const fallbackOnly = validateEnv({
+    MONGO_URI: "mongodb://127.0.0.1:27017/pulsework",
+    MONGODB_USERNAME: "pulsework",
+    MONGODB_PASSWORD: "secret",
+    JWT_SECRET: runtimeEnv.JWT_SECRET,
+  }, { requireRuntime: true });
+  assert.equal(fallbackOnly.MONGODB_URI, "mongodb://pulsework:secret@127.0.0.1:27017/pulsework");
 });
 
 test("the documented placeholder JWT secret is rejected", () => {

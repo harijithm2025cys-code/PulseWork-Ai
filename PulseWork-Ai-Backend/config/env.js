@@ -24,6 +24,9 @@ const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(5000),
   MONGODB_URI: mongoUri.optional(),
+  MONGO_URI: mongoUri.optional(),
+  MONGODB_USERNAME: optionalNonEmpty,
+  MONGODB_PASSWORD: optionalNonEmpty,
   MONGODB_TEST_URI: mongoUri.optional(),
   JWT_SECRET: z.string().min(32).refine(
     (value) => value !== "replace-with-a-random-secret-at-least-32-characters",
@@ -87,28 +90,44 @@ const envSchema = z.object({
   }
 });
 
+function resolveMongoUri({ MONGODB_URI, MONGO_URI, MONGODB_USERNAME, MONGODB_PASSWORD }) {
+  const baseUri = MONGODB_URI || MONGO_URI;
+  if (!baseUri) return undefined;
+  if (!MONGODB_USERNAME || !MONGODB_PASSWORD) return baseUri;
+  try {
+    const parsed = new URL(baseUri);
+    if (!parsed.username) {
+      parsed.username = MONGODB_USERNAME;
+      parsed.password = MONGODB_PASSWORD;
+      return parsed.toString();
+    }
+  } catch {
+    // Keep baseUri as-is if URL parsing cannot modify credentials.
+  }
+  return baseUri;
+}
+
 export function validateEnv(source = process.env, { requireRuntime = false } = {}) {
   const parsed = envSchema.safeParse(source);
   const issues = parsed.success ? [] : [...parsed.error.issues];
-  for (const legacyName of ["MONGO_URI", "MONGODB_USERNAME", "MONGODB_PASSWORD"]) {
-    if (source[legacyName] !== undefined) {
-      issues.push({
-        path: [legacyName],
-        message: "is no longer supported; put credentials directly in MONGODB_URI",
-      });
-    }
-  }
   if (issues.length) {
     const details = issues
       .map((issue) => `- ${issue.path.join(".") || "environment"}: ${issue.message}`)
       .join("\n");
     throw new Error(`Invalid environment configuration:\n${details}`);
   }
+  const resolvedMongoUri = resolveMongoUri(parsed.data);
   if (requireRuntime) {
-    const missing = ["MONGODB_URI", "JWT_SECRET"].filter((key) => !parsed.data[key]);
+    const missing = [
+      ...(!resolvedMongoUri ? ["MONGODB_URI"] : []),
+      ...(!parsed.data.JWT_SECRET ? ["JWT_SECRET"] : []),
+    ];
     if (missing.length) {
       throw new Error(`Invalid environment configuration:\n- ${missing.join(", ")} must be set`);
     }
   }
-  return parsed.data;
+  return {
+    ...parsed.data,
+    MONGODB_URI: resolvedMongoUri,
+  };
 }
