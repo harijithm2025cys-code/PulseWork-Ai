@@ -27,8 +27,8 @@ services:
 
   api:
     build:
-      context: .
-      dockerfile: PulseWork-Ai-Backend/Dockerfile
+      context: ./PulseWork-Ai-Backend
+      dockerfile: Dockerfile
     restart: unless-stopped
     environment:
       NODE_ENV: production

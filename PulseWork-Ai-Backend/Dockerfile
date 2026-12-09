@@ -1,10 +1,10 @@
 FROM node:22-alpine
 
 WORKDIR /app
-COPY PulseWork-Ai-Backend/package*.json ./
+COPY package*.json ./
 RUN npm ci --omit=dev
-COPY PulseWork-Ai-Backend/ ./
+COPY . ./
 
 ENV NODE_ENV=production
-EXPOSE 5000
-CMD ["node", "server.js"]
+EXPOSE 10000
+CMD ["npm", "start"]

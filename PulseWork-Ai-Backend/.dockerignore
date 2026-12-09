@@ -1,0 +1,10 @@
+.git
+.gitignore
+node_modules
+.env*
+logs
+uploads/*
+!uploads/.gitkeep
+test
+*.log
+npm-debug.log*
