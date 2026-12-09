@@ -63,3 +63,34 @@ test("apiRequest clears session and dispatches session-expired when refresh fail
 
   window.removeEventListener("pulsework:session-expired", onExpired);
 });
+
+test("apiRequest refreshes cross-origin using session csrfToken when document.cookie has none", async () => {
+  saveSession({ user: { id: "u1", name: "Maya" }, token: "expired-token", csrfToken: "cross-origin-csrf" });
+
+  globalThis.fetch = jest.fn()
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 401,
+      json: async () => ({ message: "Invalid or expired session" }),
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "X-CSRF-Token": "next-cross-origin-csrf" }),
+      json: async () => ({
+        user: { id: "u1", name: "Maya" },
+        token: "fresh-access-token",
+      }),
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ tasks: [{ id: "t2" }] }),
+    });
+
+  const result = await apiRequest("/tasks?scope=mine");
+
+  expect(result.tasks).toEqual([{ id: "t2" }]);
+  expect(globalThis.fetch.mock.calls[1][1].headers["X-CSRF-Token"]).toBe("cross-origin-csrf");
+  expect(getSession().csrfToken).toBe("next-cross-origin-csrf");
+});

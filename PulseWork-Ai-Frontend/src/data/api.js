@@ -24,7 +24,11 @@ export function getSession() {
 }
 
 export function saveSession(session) {
-  localStorage.setItem(SESSION_KEY, JSON.stringify({ user: session.user, token: session.token }));
+  localStorage.setItem(SESSION_KEY, JSON.stringify({
+    user: session.user,
+    token: session.token,
+    ...(session.csrfToken ? { csrfToken: session.csrfToken } : {}),
+  }));
   window.dispatchEvent(new Event("pulsework:session-changed"));
 }
 
@@ -34,6 +38,8 @@ export function clearSession() {
 }
 
 function getCsrfToken() {
+  const sessionCsrf = getSession()?.csrfToken;
+  if (sessionCsrf) return sessionCsrf;
   const cookie = document.cookie.split(";").map((part) => part.trim())
     .find((part) => part.startsWith("pulsework_csrf="));
   return cookie?.slice("pulsework_csrf=".length) || null;
@@ -63,6 +69,8 @@ async function requestRefresh() {
   if (!session?.user || typeof session.token !== "string") {
     throw new Error("The session refresh response was invalid. Try again.");
   }
+  const refreshedCsrf = response.headers?.get?.("x-csrf-token");
+  if (refreshedCsrf) session.csrfToken = refreshedCsrf;
   saveSession(session);
   return session.token;
 }
@@ -111,6 +119,8 @@ export async function apiRequest(path, { auth = true, ...options } = {}) {
   } catch {
     body = null;
   }
+  const csrfToken = response.headers?.get?.("x-csrf-token");
+  if (csrfToken && body && typeof body === "object") body.csrfToken = csrfToken;
 
   if (!response.ok) {
     if (response.status === 401 && auth && getSession()) {

@@ -28,6 +28,8 @@ export function setRefreshCookies(res, refreshToken, csrfToken = newCsrfToken())
     maxAge: refreshCookieMaxAge,
   });
   res.cookie(csrfCookieName, csrfToken, cookieOptions("/", false));
+  res.setHeader("X-CSRF-Token", csrfToken);
+  return csrfToken;
 }
 
 export function clearRefreshCookies(res) {

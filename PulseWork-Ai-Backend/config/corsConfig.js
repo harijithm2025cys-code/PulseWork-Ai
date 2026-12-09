@@ -42,4 +42,5 @@ export default cors({
   },
   credentials: true,
   allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token"],
+  exposedHeaders: ["X-CSRF-Token"],
 });
