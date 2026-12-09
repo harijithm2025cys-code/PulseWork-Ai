@@ -9,7 +9,7 @@ const configuredOrigins = [
   .filter(Boolean)
   .join(",")
   .split(",")
-  .map((s) => s.trim())
+  .map((s) => s.trim().replace(/\/+$/, ""))
   .filter(Boolean);
 
 if (!configuredOrigins.length || process.env.NODE_ENV === "development") {

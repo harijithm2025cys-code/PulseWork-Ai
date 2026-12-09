@@ -29,6 +29,12 @@ test("DATABASE_URL and FRONTEND_URL are accepted alongside MONGODB_URI and CORS_
   assert.equal(parsed.DATABASE_URL, "mongodb://db.example:27017/pulsework");
   assert.equal(parsed.MONGODB_URI, "mongodb://db.example:27017/pulsework");
   assert.equal(parsed.APP_URL, "https://pulsework.vercel.app");
+  const withTrailingSlash = validateEnv({
+    DATABASE_URL: "mongodb://db.example:27017/pulsework",
+    FRONTEND_URL: "https://pulse-work-ai-alpha.vercel.app/",
+    JWT_SECRET: runtimeEnv.JWT_SECRET,
+  }, { requireRuntime: true });
+  assert.equal(withTrailingSlash.FRONTEND_URL, "https://pulse-work-ai-alpha.vercel.app/");
 });
 
 test("runtime validation reports missing required values", () => {

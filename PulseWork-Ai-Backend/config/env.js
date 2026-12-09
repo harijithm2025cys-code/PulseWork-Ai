@@ -84,7 +84,7 @@ const envSchema = z.object({
     .filter(Boolean)
     .join(",")
     .split(",")
-    .map((item) => item.trim())
+    .map((item) => item.trim().replace(/\/+$/, ""))
     .filter(Boolean);
   for (const origin of origins) {
     try {
@@ -131,7 +131,7 @@ export function validateEnv(source = process.env, { requireRuntime = false } = {
     .filter(Boolean)
     .join(",")
     .split(",")
-    .map((item) => item.trim())
+    .map((item) => item.trim().replace(/\/+$/, ""))
     .find(Boolean);
   if (requireRuntime) {
     const missing = [
