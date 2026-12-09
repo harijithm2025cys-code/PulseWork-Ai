@@ -1,4 +1,5 @@
 // Tests that do NOT need a database: security, validation and error handling.
+import { createServer } from "node:http";
 import { expect, test, beforeAll as before, afterAll as after } from "@jest/globals";
 import { closeLogger } from "../config/logger.js";
 import assert from "node:assert/strict";
@@ -2033,5 +2034,35 @@ test("forgot-password creates a 30-minute hashed token and returns 202 without l
     else process.env.RESEND_API_KEY = originalResendKey;
     if (originalEmailFrom === undefined) delete process.env.EMAIL_FROM;
     else process.env.EMAIL_FROM = originalEmailFrom;
+  }
+});
+
+test("Vercel serverless handler initializes once and serves Express routes", async () => {
+  const originalConnect = mongoose.connect;
+  const originalMongoUri = process.env.MONGODB_URI;
+  let connectCalls = 0;
+  mongoose.connect = async () => {
+    connectCalls += 1;
+    return mongoose;
+  };
+  process.env.MONGODB_URI = "mongodb://127.0.0.1:27017/pulsework";
+
+  const { default: vercelHandler } = await import("../api/index.js");
+  const serverlessServer = createServer(vercelHandler);
+  await new Promise((resolve) => serverlessServer.listen(0, "127.0.0.1", resolve));
+  const serverlessBase = `http://127.0.0.1:${serverlessServer.address().port}`;
+
+  try {
+    const first = await fetch(`${serverlessBase}/api/health/live`);
+    const second = await fetch(`${serverlessBase}/api/health/live`);
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 200);
+    expect(await first.json()).toEqual({ status: "live" });
+    assert.equal(connectCalls, 1);
+  } finally {
+    await new Promise((resolve) => serverlessServer.close(resolve));
+    mongoose.connect = originalConnect;
+    if (originalMongoUri === undefined) delete process.env.MONGODB_URI;
+    else process.env.MONGODB_URI = originalMongoUri;
   }
 });
