@@ -119,7 +119,11 @@ function wrapWinstonLogger(rawLogger) {
 export function createLoggerInstance(options = {}) {
   const env = options.env || process.env;
   const level = normalizeLevel(options.level || env.LOG_LEVEL || (env.NODE_ENV === "production" ? "info" : "debug"));
-  const logDir = path.resolve(process.cwd(), options.logDir || env.LOG_DIR || "logs");
+  const configuredDir = options.logDir || env.LOG_DIR || "logs";
+  const resolvedDir = env.VERCEL && !path.isAbsolute(configuredDir)
+    ? path.join("/tmp", configuredDir)
+    : configuredDir;
+  const logDir = path.resolve(process.cwd(), resolvedDir);
   const retentionDays = options.retentionDays || parseRetentionDays(env.LOG_RETENTION_DAYS);
   const consoleEnabled = options.console ?? shouldLogToConsole(env);
   const registerHandlers = options.registerProcessHandlers ?? false;
@@ -227,10 +231,25 @@ export function createLoggerInstance(options = {}) {
       await Promise.all(
         fileTransports.map((transport) => new Promise((resolve) => {
           const stream = transport.logStream;
-          if (!stream || stream.closed || stream.destroyed) return resolve();
-          stream.once("finish", resolve);
-          stream.once("close", resolve);
-          stream.end();
+          if (!stream || stream.closed || stream.destroyed || stream.writableEnded) {
+            return resolve();
+          }
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(fallbackTimer);
+            resolve();
+          };
+          const fallbackTimer = setTimeout(finish, 150);
+          fallbackTimer.unref?.();
+          stream.once("finish", finish);
+          stream.once("close", finish);
+          if (typeof transport.close === "function") {
+            transport.close();
+          } else {
+            stream.end(finish);
+          }
         }))
       );
     },

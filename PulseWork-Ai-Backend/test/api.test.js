@@ -110,6 +110,10 @@ const json = (body, auth = false) => ({
 const authHeaders = () => ({ Authorization: `Bearer ${token}` });
 
 test("health check works", async () => {
+  const rootHealth = await call("/health");
+  assert.equal(rootHealth.status, 200);
+  assert.equal((await rootHealth.json()).status, "ok");
+
   const res = await call("/api/health");
   assert.equal(res.status, 200);
   assert.equal((await res.json()).status, "ok");

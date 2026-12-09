@@ -1,5 +1,9 @@
 import { test } from "@jest/globals";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { loadEnv } from "../config/loadEnv.js";
 import { validateEnv } from "../config/env.js";
 
 const runtimeEnv = {
@@ -13,6 +17,18 @@ test("environment validation applies safe defaults and accepts runtime configura
   assert.equal(parsed.PORT, 5000);
   assert.equal(parsed.LOG_LEVEL, "info");
   assert.equal(parsed.APP_URL, "http://localhost:5173");
+});
+
+test("DATABASE_URL and FRONTEND_URL are accepted alongside MONGODB_URI and CORS_ORIGINS", () => {
+  const parsed = validateEnv({
+    DATABASE_URL: "mongodb://db.example:27017/pulsework",
+    FRONTEND_URL: "https://pulsework.vercel.app,https://preview.vercel.app",
+    JWT_SECRET: runtimeEnv.JWT_SECRET,
+  }, { requireRuntime: true });
+
+  assert.equal(parsed.DATABASE_URL, "mongodb://db.example:27017/pulsework");
+  assert.equal(parsed.MONGODB_URI, "mongodb://db.example:27017/pulsework");
+  assert.equal(parsed.APP_URL, "https://pulsework.vercel.app");
 });
 
 test("runtime validation reports missing required values", () => {
@@ -65,4 +81,26 @@ test("invalid or partial provider configuration fails before startup", () => {
     () => validateEnv({ ...runtimeEnv, TRUST_PROXY: "not-a-proxy" }),
     /must be a boolean, hop count, proxy keyword/
   );
+});
+
+test("loadEnv prefers .env overrides and falls back to .env.<NODE_ENV> defaults", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pulsework-load-env-"));
+  const originalEnv = { ...process.env };
+  writeFileSync(path.join(dir, ".env"), "PORT=7777\n");
+  writeFileSync(path.join(dir, ".env.production"), "PORT=5000\nTRUST_PROXY=1\n");
+
+  try {
+    process.env.NODE_ENV = "production";
+    delete process.env.PORT;
+    delete process.env.TRUST_PROXY;
+    loadEnv(dir);
+    assert.equal(process.env.PORT, "7777");
+    assert.equal(process.env.TRUST_PROXY, "1");
+  } finally {
+    for (const key of Object.keys(process.env)) {
+      if (!(key in originalEnv)) delete process.env[key];
+      else process.env[key] = originalEnv[key];
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

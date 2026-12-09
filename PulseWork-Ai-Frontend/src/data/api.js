@@ -1,10 +1,10 @@
-const defaultApiUrl = `${window.location.protocol}//${window.location.hostname}:5000/api`;
-const API_URL = (import.meta.env.VITE_API_URL || defaultApiUrl).replace(/\/$/, "");
+import { API_BASE_URL, getApiUrl, getSocketUrl } from "@/config/api";
+
+const API_URL = API_BASE_URL;
 const SESSION_KEY = "pulsework-session";
 let refreshPromise;
 
-export const getApiUrl = (path) => `${API_URL}${path}`;
-export const getSocketUrl = () => API_URL.replace(/\/api$/, "");
+export { getApiUrl, getSocketUrl };
 
 export function getSession() {
   const saved = localStorage.getItem(SESSION_KEY);

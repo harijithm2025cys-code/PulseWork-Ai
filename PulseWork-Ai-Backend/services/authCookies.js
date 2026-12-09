@@ -6,11 +6,12 @@ const refreshCookiePath = "/api/auth/refresh";
 const refreshCookieMaxAge = 7 * 24 * 60 * 60 * 1000;
 
 function cookieOptions(path, httpOnly) {
-  const sameSite = process.env.AUTH_COOKIE_SAME_SITE || "lax";
+  const isProduction = process.env.NODE_ENV === "production";
+  const sameSite = process.env.AUTH_COOKIE_SAME_SITE || (isProduction ? "none" : "lax");
   return {
     httpOnly,
     secure: process.env.AUTH_COOKIE_SECURE === "true"
-      || process.env.NODE_ENV === "production"
+      || isProduction
       || sameSite === "none",
     sameSite,
     path,

@@ -1,5 +1,8 @@
-node_modules
+node_modules/
 .env
+.env.*.local
+venv/
+.venv/
 PulseWork-Ai-Backend/uploads/*
 !PulseWork-Ai-Backend/uploads/.gitkeep
 PulseWork-Ai-Backend/logs/*
@@ -7,3 +10,4 @@ PulseWork-Ai-Backend/logs/*
 *.log
 *-audit.json
 **/dist/
+**/build/

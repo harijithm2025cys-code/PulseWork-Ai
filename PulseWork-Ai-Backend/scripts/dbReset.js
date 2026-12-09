@@ -1,6 +1,7 @@
-// Deletes ONLY the database named in MONGODB_URI or MONGO_URI. Other databases are not touched.
+// Deletes ONLY the database named in DATABASE_URL, MONGODB_URI, or MONGO_URI. Other databases are not touched.
 // Run:  npm run db:reset -- --yes
-import "dotenv/config";
+import { loadEnv } from "../config/loadEnv.js";
+loadEnv();
 import mongoose from "mongoose";
 import { connectDB, disconnectDB } from "../config/dbConfig.js";
 

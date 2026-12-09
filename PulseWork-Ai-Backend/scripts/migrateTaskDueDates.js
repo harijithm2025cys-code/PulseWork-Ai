@@ -1,4 +1,5 @@
-import "dotenv/config";
+import { loadEnv } from "../config/loadEnv.js";
+loadEnv();
 import mongoose from "mongoose";
 import { connectDB, disconnectDB } from "../config/dbConfig.js";
 import { dateAtEndOfDay, dateKeyInTimeZone, DEFAULT_TIME_ZONE, normalizeTimeZone } from "../services/dateTime.js";

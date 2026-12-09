@@ -1,10 +1,20 @@
 import cors from "cors";
 
-// Only your frontend may call this API
-const configuredOrigins = (process.env.CORS_ORIGINS || process.env.CLIENT_URL || "http://localhost:5173")
+// Only configured frontend origins may call this API.
+const configuredOrigins = [
+  process.env.CORS_ORIGINS,
+  process.env.FRONTEND_URL,
+  process.env.CLIENT_URL,
+]
+  .filter(Boolean)
+  .join(",")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
+
+if (!configuredOrigins.length || process.env.NODE_ENV === "development") {
+  configuredOrigins.push("http://localhost:5173");
+}
 
 const allowed = new Set(configuredOrigins);
 for (const origin of configuredOrigins) {

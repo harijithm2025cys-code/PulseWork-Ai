@@ -1,4 +1,5 @@
-import "dotenv/config";
+import { loadEnv } from "../config/loadEnv.js";
+loadEnv();
 import { connectDB, disconnectDB } from "../config/dbConfig.js";
 import User from "../model/User.js";
 

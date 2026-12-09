@@ -40,6 +40,8 @@ app.use(corsConfig);
 app.use(requestLogger);
 app.use(express.json({ limit: "10kb" })); // reject huge request bodies
 
+app.get("/health", (_req, res) => res.status(200).json({ status: "ok", time: new Date().toISOString() }));
+
 app.get("/api/health", (_req, res) => res.json({ status: "ok", time: new Date().toISOString() }));
 
 app.get("/api/health/live", (_req, res) => res.json({ status: "live" }));

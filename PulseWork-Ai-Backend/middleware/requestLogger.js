@@ -12,7 +12,7 @@ export default function requestLogger(req, res, next) {
   res.setHeader("X-Request-Id", requestId);
 
   const path = (req.originalUrl || req.url || "").split("?")[0];
-  if (path === "/api/health") {
+  if (path === "/health" || path === "/api/health") {
     return next();
   }
 

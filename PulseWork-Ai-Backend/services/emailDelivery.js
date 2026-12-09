@@ -27,6 +27,10 @@ export async function sendEmail({ to, subject, text }) {
 }
 
 export function buildAppUrl(path) {
-  const baseUrl = process.env.APP_URL || "http://localhost:5173";
+  const fallbackOrigin = (process.env.FRONTEND_URL || process.env.CLIENT_URL || "")
+    .split(",")
+    .map((item) => item.trim())
+    .find(Boolean);
+  const baseUrl = process.env.APP_URL || fallbackOrigin || "http://localhost:5173";
   return new URL(path, baseUrl).toString();
 }

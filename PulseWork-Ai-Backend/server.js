@@ -1,11 +1,14 @@
-import "dotenv/config";
 import { createServer } from "node:http";
-import { validateEnv } from "./config/env.js";
-import { disconnectDB, connectDB } from "./config/dbConfig.js";
-import { attachRealtimeServer, closeRealtimeServer } from "./services/realtime.js";
-import { closeRateLimitRedis } from "./services/rateLimitStore.js";
-import { closeLogger, configureLogger, flushLogger, logger } from "./config/logger.js";
-import { startNotificationJobs } from "./jobs/notificationJobs.js";
+import { loadEnv } from "./config/loadEnv.js";
+
+loadEnv();
+
+const { validateEnv } = await import("./config/env.js");
+const { disconnectDB, connectDB } = await import("./config/dbConfig.js");
+const { attachRealtimeServer, closeRealtimeServer } = await import("./services/realtime.js");
+const { closeRateLimitRedis } = await import("./services/rateLimitStore.js");
+const { closeLogger, configureLogger, flushLogger, logger } = await import("./config/logger.js");
+const { startNotificationJobs } = await import("./jobs/notificationJobs.js");
 
 let environment;
 try {
@@ -67,10 +70,10 @@ try {
   attachRealtimeServer(server);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(environment.PORT, resolve);
+    server.listen(environment.PORT, "0.0.0.0", resolve);
   });
   stopNotificationJobs = startNotificationJobs();
-  logger.info({ port: environment.PORT }, "PulseWork API listening");
+  logger.info({ port: environment.PORT, host: "0.0.0.0" }, "PulseWork API listening");
   process.once("SIGTERM", () => {
     shutdown("SIGTERM").catch((error) => logger.error({ err: error }, "SIGTERM shutdown failed"));
   });

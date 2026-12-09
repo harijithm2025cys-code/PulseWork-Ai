@@ -1,6 +1,7 @@
 // Shows which database you are connected to and how many records each collection has.
 // Run:  npm run db:check      (read only, changes nothing)
-import "dotenv/config";
+import { loadEnv } from "../config/loadEnv.js";
+loadEnv();
 import mongoose from "mongoose";
 import { connectDB, disconnectDB } from "../config/dbConfig.js";
 

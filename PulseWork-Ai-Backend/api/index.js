@@ -1,7 +1,11 @@
+import { loadEnv } from "../config/loadEnv.js";
 import { validateEnv } from "../config/env.js";
 import { connectDB } from "../config/dbConfig.js";
-import { configureLogger } from "../config/logger.js";
-import app from "../app.js";
+
+loadEnv();
+
+const { configureLogger } = await import("../config/logger.js");
+const { default: app } = await import("../app.js");
 
 let readyPromise;
 

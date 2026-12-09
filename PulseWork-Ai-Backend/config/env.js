@@ -24,6 +24,7 @@ const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(5000),
   MONGODB_URI: mongoUri.optional(),
+  DATABASE_URL: mongoUri.optional(),
   MONGO_URI: mongoUri.optional(),
   MONGODB_USERNAME: optionalNonEmpty,
   MONGODB_PASSWORD: optionalNonEmpty,
@@ -34,6 +35,7 @@ const envSchema = z.object({
   ).optional(),
   BCRYPT_COST: z.coerce.number().int().min(10).max(31).default(12),
   CORS_ORIGINS: optionalNonEmpty,
+  FRONTEND_URL: optionalNonEmpty,
   CLIENT_URL: optionalNonEmpty,
   CLOUDINARY_CLOUD_NAME: optionalNonEmpty,
   CLOUDINARY_API_KEY: optionalNonEmpty,
@@ -46,7 +48,7 @@ const envSchema = z.object({
   AI_DAILY_QUOTA: z.coerce.number().int().min(1).max(100_000).default(50),
   RESEND_API_KEY: optionalNonEmpty,
   EMAIL_FROM: optionalNonEmpty,
-  APP_URL: z.string().url().default("http://localhost:5173"),
+  APP_URL: z.string().url().optional(),
   AUTH_COOKIE_SAME_SITE: z.enum(["lax", "strict", "none"]).default("lax"),
   AUTH_COOKIE_SECURE: z.enum(["true", "false"]).default("false"),
   TRUST_PROXY: trustProxy,
@@ -78,7 +80,12 @@ const envSchema = z.object({
       message: "RESEND_API_KEY and EMAIL_FROM must be configured together",
     });
   }
-  const origins = (value.CORS_ORIGINS || value.CLIENT_URL || "").split(",").map((item) => item.trim()).filter(Boolean);
+  const origins = [value.CORS_ORIGINS, value.FRONTEND_URL, value.CLIENT_URL]
+    .filter(Boolean)
+    .join(",")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
   for (const origin of origins) {
     try {
       const url = new URL(origin);
@@ -93,8 +100,8 @@ const envSchema = z.object({
   }
 });
 
-function resolveMongoUri({ MONGODB_URI, MONGO_URI, MONGODB_USERNAME, MONGODB_PASSWORD }) {
-  const baseUri = MONGODB_URI || MONGO_URI;
+function resolveMongoUri({ DATABASE_URL, MONGODB_URI, MONGO_URI, MONGODB_USERNAME, MONGODB_PASSWORD }) {
+  const baseUri = DATABASE_URL || MONGODB_URI || MONGO_URI;
   if (!baseUri) return undefined;
   if (!MONGODB_USERNAME || !MONGODB_PASSWORD) return baseUri;
   try {
@@ -120,9 +127,15 @@ export function validateEnv(source = process.env, { requireRuntime = false } = {
     throw new Error(`Invalid environment configuration:\n${details}`);
   }
   const resolvedMongoUri = resolveMongoUri(parsed.data);
+  const firstOrigin = [parsed.data.FRONTEND_URL, parsed.data.CORS_ORIGINS, parsed.data.CLIENT_URL]
+    .filter(Boolean)
+    .join(",")
+    .split(",")
+    .map((item) => item.trim())
+    .find(Boolean);
   if (requireRuntime) {
     const missing = [
-      ...(!resolvedMongoUri ? ["MONGODB_URI"] : []),
+      ...(!resolvedMongoUri ? ["DATABASE_URL or MONGODB_URI"] : []),
       ...(!parsed.data.JWT_SECRET ? ["JWT_SECRET"] : []),
     ];
     if (missing.length) {
@@ -131,6 +144,8 @@ export function validateEnv(source = process.env, { requireRuntime = false } = {
   }
   return {
     ...parsed.data,
+    APP_URL: parsed.data.APP_URL || firstOrigin || "http://localhost:5173",
     MONGODB_URI: resolvedMongoUri,
+    DATABASE_URL: resolvedMongoUri,
   };
 }

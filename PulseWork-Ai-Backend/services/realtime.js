@@ -15,6 +15,7 @@ export function attachRealtimeServer(server) {
         if (!origin || isAllowedOrigin(origin)) return callback(null, true);
         return callback(new Error("Origin is not allowed"));
       },
+      credentials: true,
     },
   });
 
