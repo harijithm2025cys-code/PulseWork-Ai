@@ -101,7 +101,7 @@ const envSchema = z.object({
 });
 
 function resolveMongoUri({ DATABASE_URL, MONGODB_URI, MONGO_URI, MONGODB_USERNAME, MONGODB_PASSWORD }) {
-  const baseUri = DATABASE_URL || MONGODB_URI || MONGO_URI;
+  const baseUri = MONGODB_URI || DATABASE_URL || MONGO_URI;
   if (!baseUri) return undefined;
   if (!MONGODB_USERNAME || !MONGODB_PASSWORD) return baseUri;
   try {

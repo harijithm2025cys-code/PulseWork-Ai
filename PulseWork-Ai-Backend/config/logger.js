@@ -77,7 +77,7 @@ function parseRetentionDays(value) {
 function shouldLogToConsole(env) {
   if (env.LOG_TO_CONSOLE === "true") return true;
   if (env.LOG_TO_CONSOLE === "false") return false;
-  return env.NODE_ENV !== "production" && env.NODE_ENV !== "test";
+  return env.NODE_ENV !== "test";
 }
 
 function normalizeLevel(level) {
@@ -180,18 +180,15 @@ export function createLoggerInstance(options = {}) {
     ...(consoleTransport ? [consoleTransport] : []),
   ];
 
-  const rawAppLogger = winston.createLogger({
-    level,
-    defaultMeta: { service: "pulsework-api" },
-    format: logFormat,
-    transports: appTransports,
-    ...(registerHandlers && {
+  const extraLoggers = registerHandlers
+    ? {
       exceptionHandlers: [
         new DailyRotateFile({
           filename: path.join(logDir, "exceptions-%DATE%.log"),
           datePattern: "YYYY-MM-DD",
           maxFiles: "30d",
         }),
+        ...(consoleEnabled ? [consoleTransport] : []),
       ],
       rejectionHandlers: [
         new DailyRotateFile({
@@ -199,8 +196,17 @@ export function createLoggerInstance(options = {}) {
           datePattern: "YYYY-MM-DD",
           maxFiles: "30d",
         }),
+        ...(consoleEnabled ? [consoleTransport] : []),
       ],
-    }),
+    }
+    : {};
+
+  const rawAppLogger = winston.createLogger({
+    level,
+    defaultMeta: { service: "pulsework-api" },
+    format: logFormat,
+    transports: appTransports,
+    ...extraLoggers,
   });
 
   const rawSecurityLogger = winston.createLogger({

@@ -21,7 +21,10 @@ export function refreshCloudinaryHealth(now = Date.now()) {
   }
   cloudinary.api.ping()
     .then(() => updateCloudinaryStatus("healthy"))
-    .catch(() => updateCloudinaryStatus("degraded"));
+    .catch((error) => {
+      logger.warn({ err: error }, "Cloudinary health ping failed");
+      updateCloudinaryStatus("degraded");
+    });
 }
 
 export function getCloudinaryHealthStatus() {
