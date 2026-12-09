@@ -34,6 +34,8 @@ jobs:
         working-directory: PulseWork-Ai-Frontend
       - run: npm run lint
         working-directory: PulseWork-Ai-Frontend
+      - run: npm test
+        working-directory: PulseWork-Ai-Frontend
       - run: npm run build
         working-directory: PulseWork-Ai-Frontend
       - run: npm audit --audit-level=high

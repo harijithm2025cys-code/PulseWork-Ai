@@ -238,7 +238,7 @@ export function createLoggerInstance(options = {}) {
 }
 
 const active = createLoggerInstance({
-  registerProcessHandlers: process.env.NODE_TEST_CONTEXT === undefined,
+  registerProcessHandlers: process.env.NODE_TEST_CONTEXT === undefined && process.env.JEST_WORKER_ID === undefined,
 });
 
 export const logger = active.logger;

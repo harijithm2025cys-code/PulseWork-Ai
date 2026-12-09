@@ -1,4 +1,5 @@
-import { test } from "node:test";
+import { test, afterAll } from "@jest/globals";
+import { closeLogger } from "../config/logger.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -192,4 +193,8 @@ test("Socket.IO authenticates handshakes and never emits task events to users wh
     User.find = originalUserFind;
     Employee.findById = originalEmployeeFindById;
   }
+});
+
+afterAll(async () => {
+  await closeLogger();
 });

@@ -1,4 +1,5 @@
-import { test, before, after, beforeEach } from "node:test";
+import { expect, test, beforeAll as before, afterAll as after, beforeEach } from "@jest/globals";
+import { closeLogger } from "../config/logger.js";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import bcrypt from "bcryptjs";
@@ -70,6 +71,7 @@ after(async () => {
   if (server) await new Promise((resolve) => server.close(resolve));
   await mongoose.disconnect();
   if (replSet) await replSet.stop();
+  await closeLogger();
 });
 
 const call = (path, opts = {}) => fetch(`${base}${path}`, opts);
@@ -355,7 +357,7 @@ test("bulk project plan save rolls back completely when one task fails validatio
   const listBody = await listRes.json();
   assert.equal(listBody.tasks.length, 1);
   assert.equal(listBody.tasks[0].subtasks.length, 1);
-  assert.deepEqual(listBody.pagination, { page: 1, limit: 10, total: 1, totalPages: 1 });
+  expect(listBody.pagination).toEqual({ page: 1, limit: 10, total: 1, totalPages: 1 });
 
   const readyRes = await call("/api/health/ready");
   assert.equal(readyRes.status, 200);

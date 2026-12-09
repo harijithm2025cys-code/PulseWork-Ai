@@ -1,4 +1,4 @@
-import { test, before, after } from "node:test";
+import { expect, test, beforeAll as before, afterAll as after } from "@jest/globals";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -178,7 +178,7 @@ test("failed login writes to security log and 500 error writes to error log with
     const errorRequestId = errorRes.headers.get("x-request-id");
     assert.ok(errorRequestId);
     const errorBody = await errorRes.json();
-    assert.deepEqual(errorBody, { message: "Server error" });
+    expect(errorBody).toEqual({ message: "Server error" });
     assert.equal(JSON.stringify(errorBody).includes("Simulated database crash"), false);
 
     const securityEntry = await waitForFileLine(

@@ -1,4 +1,5 @@
-import { test } from "node:test";
+import { test, afterAll } from "@jest/globals";
+import { closeLogger } from "../config/logger.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import jwt from "jsonwebtoken";
@@ -102,4 +103,8 @@ test("app configures trust proxy from TRUST_PROXY and keys rate limits by authen
     AIUsageLog.create = originalUsageLog;
     if (originalGeminiKey !== undefined) process.env.GEMINI_API_KEY = originalGeminiKey;
   }
+});
+
+afterAll(async () => {
+  await closeLogger();
 });

@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node --test",
+    "test": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js",
     "db:check": "node scripts/dbCheck.js",
     "db:reset": "node scripts/dbReset.js",
     "db:migrate-task-due-dates": "node scripts/migrateTaskDueDates.js",
@@ -36,6 +36,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "jest": "^30.5.2",
     "mongodb-memory-server": "^11.4.0"
   }
 }

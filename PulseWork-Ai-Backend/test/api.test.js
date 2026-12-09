@@ -1,5 +1,6 @@
 // Tests that do NOT need a database: security, validation and error handling.
-import { test, before, after } from "node:test";
+import { expect, test, beforeAll as before, afterAll as after } from "@jest/globals";
+import { closeLogger } from "../config/logger.js";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
@@ -93,6 +94,7 @@ after(async () => {
   RevokedToken.exists = originalRevokedTokenExists;
   RevokedToken.updateOne = originalRevokedTokenUpdateOne;
   await new Promise((resolve) => server.close(resolve));
+  await closeLogger();
 });
 
 const call = (path, opts = {}) => fetch(base + path, opts);
@@ -115,7 +117,7 @@ test("health check works", async () => {
 test("liveness and readiness health endpoints expose no dependency details", async () => {
   const live = await call("/api/health/live");
   assert.equal(live.status, 200);
-  assert.deepEqual(await live.json(), { status: "live" });
+  expect(await live.json()).toEqual({ status: "live" });
 
   const ready = await call("/api/health/ready");
   assert.equal(ready.status, 503);
@@ -421,7 +423,7 @@ test("employee sees assigned tasks and can update only task status", async () =>
     assert.equal(listResponse.status, 200);
     const taskList = await listResponse.json();
     assert.equal(taskList.tasks[0].assignedTo.name, "Arun");
-    assert.deepEqual(taskList.pagination, { page: 1, limit: 10, total: 1, totalPages: 1 });
+    expect(taskList.pagination).toEqual({ page: 1, limit: 10, total: 1, totalPages: 1 });
 
     const updateResponse = await call(`/api/tasks/${taskId}`, {
       method: "PATCH",
@@ -457,7 +459,7 @@ test("task list rejects limits over 100", async () => {
 test("task list preserves the invalid-scope response", async () => {
   const response = await call("/api/tasks?scope=invalid", { headers: authHeaders() });
   assert.equal(response.status, 400);
-  assert.deepEqual(await response.json(), { message: "Choose a valid task scope" });
+  expect(await response.json()).toEqual({ message: "Choose a valid task scope" });
 });
 
 test("non-admin users cannot assign an employee when creating a task", async () => {
@@ -884,13 +886,13 @@ test("register preserves its response shape and sends email verification", async
     }));
     assert.equal(response.status, 201);
     const body = await response.json();
-    assert.deepEqual(Object.keys(body).sort(), ["token", "user"]);
+    expect(Object.keys(body).sort()).toEqual(["token", "user"]);
     const payload = jwt.verify(body.token, process.env.JWT_SECRET, {
       issuer: JWT_ISSUER,
       audience: JWT_AUDIENCE,
     });
     assert.equal(payload.sub, "64b000000000000000000003");
-    assert.deepEqual(response.headers.getSetCookie(), []);
+    expect(response.headers.getSetCookie()).toEqual([]);
     assert.equal(verificationRecord.purpose, "email_verification");
     assert.equal(sentEmail.url, "https://api.resend.com/emails");
     assert.match(JSON.parse(sentEmail.options.body).text, /verify-email\?token=/);
@@ -1001,7 +1003,7 @@ test("logout revokes only its token across protected endpoints", async () => {
     const loginResponse = await call("/api/auth/login", json({ email: mockUser.email, password: "StrongPass123" }));
     assert.equal(loginResponse.status, 200);
     const loginBody = await loginResponse.json();
-    assert.deepEqual(Object.keys(loginBody).sort(), ["token", "user"]);
+    expect(Object.keys(loginBody).sort()).toEqual(["token", "user"]);
     const loginPayload = jwt.verify(loginBody.token, process.env.JWT_SECRET, {
       issuer: JWT_ISSUER,
       audience: JWT_AUDIENCE,
@@ -1028,7 +1030,7 @@ test("logout revokes only its token across protected endpoints", async () => {
       headers: { Authorization: `Bearer ${loginBody.token}` },
     });
     assert.equal(logoutResponse.status, 200);
-    assert.deepEqual(await logoutResponse.json(), {
+    expect(await logoutResponse.json()).toEqual({
       message: "Logged out. Access token revoked.",
     });
 
@@ -1337,7 +1339,7 @@ test("revocation storage failures reject protected requests", async () => {
   try {
     const response = await call("/api/tasks", { headers: authHeaders() });
     assert.equal(response.status, 503);
-    assert.deepEqual(await response.json(), { message: "Authentication service unavailable" });
+    expect(await response.json()).toEqual({ message: "Authentication service unavailable" });
   } finally {
     RevokedToken.exists = originalExists;
   }
@@ -1401,7 +1403,7 @@ test("AI description returns a clear response when Gemini is not configured", as
       body: JSON.stringify({ title: "Prepare project outline" }),
     });
     assert.equal(res.status, 503);
-    assert.deepEqual(await res.json(), { message: "AI descriptions are not configured" });
+    expect(await res.json()).toEqual({ message: "AI descriptions are not configured" });
   } finally {
     if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = originalApiKey;
@@ -1433,7 +1435,7 @@ test("AI description calls Gemini with the server key and returns generated text
       body: JSON.stringify({ title: "Prepare project outline", context: "Include milestones" }),
     });
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), {
+    expect(await res.json()).toEqual({
       description: "Break the project outline into clear, actionable sections.",
     });
     assert.ok(upstreamRequest);
@@ -1477,7 +1479,7 @@ test("AI project planning returns validated drafts without saving tasks", async 
       description: "Launch the new project and prepare a delivery plan.",
     }, true));
     assert.equal(res.status, 200);
-    assert.deepEqual((await res.json()).plan, suggestedPlan);
+    expect((await res.json()).plan).toEqual(suggestedPlan);
     assert.equal(JSON.parse(upstreamRequest.options.body).generationConfig.responseMimeType, "application/json");
     assert.equal(new Headers(upstreamRequest.options.headers).get("x-goog-api-key"), "test-gemini-api-key");
   } finally {
@@ -1590,7 +1592,7 @@ test("task reads and mutations are scoped to the authenticated user", async () =
   try {
     const listResponse = await call("/api/tasks", { headers });
     assert.equal(listResponse.status, 200);
-    assert.deepEqual((await listResponse.json()).tasks, []);
+    expect((await listResponse.json()).tasks).toEqual([]);
 
     const updateResponse = await call("/api/tasks/64b000000000000000000009", {
       method: "PATCH",
@@ -1884,7 +1886,7 @@ test("deleteTask deletes DB records and notifications first, then cleans Cloudin
       headers: authHeaders(),
     });
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { message: "Task deleted" });
+    expect(await response.json()).toEqual({ message: "Task deleted" });
     assert.equal(order[0], "db:task");
     assert.ok(order.includes("db:notifications"));
     assert.ok(order.includes("db:comments"));

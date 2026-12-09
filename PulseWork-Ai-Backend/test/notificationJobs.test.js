@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "@jest/globals";
 import assert from "node:assert/strict";
 import Employee from "../model/employee.js";
 import Notification from "../model/Notification.js";

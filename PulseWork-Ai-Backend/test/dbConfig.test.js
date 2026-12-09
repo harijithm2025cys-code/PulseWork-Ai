@@ -1,7 +1,7 @@
 // Checks that the database connection in .env works.
 // Run:  npm test
 import "dotenv/config";
-import { test } from "node:test";
+import { test } from "@jest/globals";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import { connectDB, disconnectDB } from "../config/dbConfig.js";
@@ -14,7 +14,8 @@ if (testUri) {
   }
 }
 
-test("connects to the isolated test database", { skip: !testUri && "MONGODB_TEST_URI not set" }, async () => {
+const maybeTest = testUri ? test : test.skip;
+maybeTest("connects to the isolated test database", async () => {
   const previousUri = process.env.MONGODB_URI;
   process.env.MONGODB_URI = testUri;
   try {

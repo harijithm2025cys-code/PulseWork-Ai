@@ -223,9 +223,10 @@ npm test
 npm run db:migrate-task-assignments
 ```
 
-The API tests use model/provider mocks and do not write to MongoDB. The connectivity test runs only when `MONGODB_TEST_URI` points to a database ending in `_test`; otherwise it is skipped. Frontend checks:
+Both backend (`Jest` + `mongodb-memory-server`) and frontend (`Jest` + React Testing Library) run via `npm test`. The `dbConfig` connectivity test runs only when `MONGODB_TEST_URI` points to a database ending in `_test`; otherwise it is skipped. Frontend checks:
 
 ```bash
+npm --prefix ../PulseWork-Ai-Frontend test
 npm --prefix ../PulseWork-Ai-Frontend run lint
 npm --prefix ../PulseWork-Ai-Frontend run build
 ```
@@ -292,6 +293,6 @@ model/        User, Employee, Team, Task, File and Notification schemas
 routes/       API route registration
 services/     AI provider, Cloudinary storage, notifications and logs
 scripts/      database checks and guarded migrations
-test/         node:test API and DB-connectivity tests
+test/         Jest unit, Socket.IO, logger, and MongoDB replica-set integration tests
 validators/   Zod request and generated-output schemas
 ```
