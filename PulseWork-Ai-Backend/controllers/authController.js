@@ -51,9 +51,7 @@ const dummyHash = bcrypt.hashSync("not-a-real-password", BCRYPT_COST);
 // POST /api/auth/register
 export async function register(req, res) {
   const { name, email, password } = req.body;
-  if (!isEmailDeliveryConfigured()) {
-    return res.status(503).json({ message: "Email delivery is not configured" });
-  }
+  const emailConfigured = isEmailDeliveryConfigured();
   let user;
   let verificationToken;
   try {
@@ -63,7 +61,7 @@ export async function register(req, res) {
         name,
         email,
         password: passwordHash,
-        emailVerified: false,
+        emailVerified: !emailConfigured,
       }], { session });
       const employee = await Employee.findOne({ email }).session(session);
       if (employee) {
@@ -84,12 +82,14 @@ export async function register(req, res) {
           userId: user._id,
         }], { session });
       }
-      verificationToken = await createOneTimeAuthToken(
-        user._id,
-        "email_verification",
-        24 * 60 * 60 * 1000,
-        session
-      );
+      if (emailConfigured) {
+        verificationToken = await createOneTimeAuthToken(
+          user._id,
+          "email_verification",
+          24 * 60 * 60 * 1000,
+          session
+        );
+      }
     });
   } catch (error) {
     if (error.status === 409 || error.code === 11000) {
@@ -100,19 +100,25 @@ export async function register(req, res) {
     }
     throw error;
   }
-  try {
-    await sendEmail({
-      to: email,
-      subject: "Verify your PulseWork account",
-      text: `Verify your email address: ${buildAppUrl(`/verify-email?token=${verificationToken}`)}`,
-    });
-  } catch (error) {
-    error.code = "verification_email_delivery_failed";
-    error.message = "Your account was created, but the verification email could not be sent. Request a new link from sign in.";
-    throw error;
+  if (emailConfigured) {
+    try {
+      await sendEmail({
+        to: email,
+        subject: "Verify your PulseWork account",
+        text: `Verify your email address: ${buildAppUrl(`/verify-email?token=${verificationToken}`)}`,
+      });
+    } catch (error) {
+      error.code = "verification_email_delivery_failed";
+      error.message = "Your account was created, but the verification email could not be sent. Request a new link from sign in.";
+      throw error;
+    }
+    logger.info({ event: "user_registered", userId: String(user._id || user.id) }, "User registered");
+    return res.status(201).json({ user, token: createAccessToken(user) });
   }
-  logger.info({ event: "user_registered", userId: String(user._id || user.id) }, "User registered");
-  res.status(201).json({ user, token: createAccessToken(user) });
+  const refresh = await createRefreshSession(user._id || user.id);
+  setRefreshCookies(res, refresh.token);
+  logger.info({ event: "user_registered", userId: String(user._id || user.id), emailAutoVerified: true }, "User registered");
+  res.status(201).json({ user, token: createAccessToken(user, refresh.familyId) });
 }
 
 // POST /api/auth/login

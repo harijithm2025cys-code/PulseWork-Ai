@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -8,7 +8,7 @@ import AuthLayout from "@/components/AuthLayout";
 import FormField from "@/components/FormField";
 import IconInput from "@/components/IconInput";
 import { btn } from "@/theme";
-import { apiRequest } from "@/data/api";
+import { apiRequest, saveSession } from "@/data/api";
 
 const schema = z
   .object({
@@ -32,6 +32,7 @@ const strength = (p = "") =>
 const barColors = ["bg-red-500", "bg-amber-500", "bg-lime-400", "bg-mist"];
 
 function Register() {
+  const navigate = useNavigate();
   const [apiError, setApiError] = useState("");
   const [registeredEmail, setRegisteredEmail] = useState("");
   const [resendMessage, setResendMessage] = useState("");
@@ -41,11 +42,16 @@ function Register() {
   const onSubmit = async (data) => {
     setApiError("");
     try {
-      await apiRequest("/auth/register", {
+      const session = await apiRequest("/auth/register", {
         method: "POST",
         auth: false,
         body: JSON.stringify({ name: data.name, email: data.email, password: data.password }),
       });
+      if (session?.user?.emailVerified === true && session?.token) {
+        saveSession(session);
+        navigate("/dashboard");
+        return;
+      }
       setRegisteredEmail(data.email);
     } catch (error) {
       if (error.code === "verification_email_delivery_failed") setRegisteredEmail(data.email);

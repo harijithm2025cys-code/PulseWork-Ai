@@ -917,6 +917,67 @@ test("register preserves its response shape and sends email verification", async
   }
 });
 
+test("register auto-verifies and signs in when email delivery is not configured", async () => {
+  const originalCreate = User.create;
+  const originalEmployeeFindOne = Employee.findOne;
+  const originalEmployeeCreate = Employee.create;
+  const originalRefreshCreate = RefreshToken.create;
+  const originalResendKey = process.env.RESEND_API_KEY;
+  const originalEmailFrom = process.env.EMAIL_FROM;
+  delete process.env.RESEND_API_KEY;
+  delete process.env.EMAIL_FROM;
+
+  let createdUserInput;
+  User.create = async (input) => {
+    const data = Array.isArray(input) ? input[0] : input;
+    createdUserInput = data;
+    const record = {
+      id: "64b000000000000000000099",
+      _id: "64b000000000000000000099",
+      role: "user",
+      name: data.name,
+      email: data.email,
+      emailVerified: data.emailVerified,
+      toJSON() {
+        return {
+          id: this.id,
+          role: this.role,
+          name: this.name,
+          email: this.email,
+          emailVerified: this.emailVerified,
+        };
+      },
+    };
+    return Array.isArray(input) ? [record] : record;
+  };
+  Employee.findOne = () => resolvedQuery(null);
+  Employee.create = async (input) => input;
+  RefreshToken.create = async (docs) => docs;
+
+  try {
+    const response = await call("/api/auth/register", json({
+      name: "Dhanabalan",
+      email: "dhan@gmail.com",
+      password: "StrongPass123!",
+    }));
+    assert.equal(response.status, 201);
+    assert.equal(createdUserInput.emailVerified, true);
+    const body = await response.json();
+    assert.equal(body.user.emailVerified, true);
+    assert.ok(body.token);
+    assert.equal(response.headers.getSetCookie().length, 2);
+  } finally {
+    User.create = originalCreate;
+    Employee.findOne = originalEmployeeFindOne;
+    Employee.create = originalEmployeeCreate;
+    RefreshToken.create = originalRefreshCreate;
+    if (originalResendKey === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = originalResendKey;
+    if (originalEmailFrom === undefined) delete process.env.EMAIL_FROM;
+    else process.env.EMAIL_FROM = originalEmailFrom;
+  }
+});
+
 test("registration links an existing employee with the same email", async () => {
   const originalUserCreate = User.create;
   const originalEmployeeFindOne = Employee.findOne;
