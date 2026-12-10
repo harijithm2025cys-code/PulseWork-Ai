@@ -1,70 +1,125 @@
+
 name: PulseWork AI CI
 
 on:
   push:
+    branches:
+      - main
+
   pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
 
 jobs:
+
+  # Backend CI
   backend:
+    name: Backend Testing
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: PulseWork-Ai-Backend/package-lock.json
-      - run: npm ci
-        working-directory: PulseWork-Ai-Backend
-      - run: npm test
-        working-directory: PulseWork-Ai-Backend
-      - run: npm audit --audit-level=high
-        working-directory: PulseWork-Ai-Backend
 
-  frontend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: PulseWork-Ai-Frontend/package-lock.json
-      - run: npm ci
-        working-directory: PulseWork-Ai-Frontend
-      - run: npm run lint
-        working-directory: PulseWork-Ai-Frontend
-      - run: npm test
-        working-directory: PulseWork-Ai-Frontend
-      - run: npm run build
-        working-directory: PulseWork-Ai-Frontend
-      - run: npm audit --audit-level=high
-        working-directory: PulseWork-Ai-Frontend
-
-  security-scan:
-    name: Snyk Vulnerability Scan
-    runs-on: ubuntu-latest
-    needs: backend
-    defaults:
-      run:
-        working-directory: PulseWork-Ai-Backend
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: PulseWork-Ai-Backend/package-lock.json
-      - name: Run Snyk Security Scan
-        env:
-          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+
+      - name: Install Backend Dependencies
+        run: npm ci
+        working-directory: PulseWork-Ai-Backend
+
+      - name: Run Backend Tests
+        run: npm test
+        working-directory: PulseWork-Ai-Backend
+
+      - name: Backend NPM Audit
+        run: npm audit --audit-level=high
+        working-directory: PulseWork-Ai-Backend
+
+
+  # Frontend CI
+  frontend:
+    name: Frontend Testing
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: PulseWork-Ai-Frontend/package-lock.json
+
+      - name: Install Frontend Dependencies
+        run: npm ci
+        working-directory: PulseWork-Ai-Frontend
+
+      - name: Run Frontend Lint
+        run: npm run lint
+        working-directory: PulseWork-Ai-Frontend
+
+      - name: Run Frontend Tests
+        run: npm test
+        working-directory: PulseWork-Ai-Frontend
+
+      - name: Build Frontend
+        run: npm run build
+        working-directory: PulseWork-Ai-Frontend
+
+      - name: Frontend NPM Audit
+        run: npm audit --audit-level=high
+        working-directory: PulseWork-Ai-Frontend
+
+
+  # Snyk Security Scan
+  security-scan:
+    name: Snyk Vulnerability Scan
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        project:
+          - PulseWork-Ai-Backend
+          - PulseWork-Ai-Frontend
+
+    env:
+      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ matrix.project }}/package-lock.json
+
+      - name: Verify Snyk Token
         run: |
-          if [ -z "${SNYK_TOKEN:-}" ]; then
-            echo "SNYK_TOKEN secret is not set; skipping Snyk scan."
-            exit 0
+          if [ -z "$SNYK_TOKEN" ]; then
+            echo "::error::SNYK_TOKEN is missing from GitHub Secrets"
+            exit 1
           fi
-          npm ci
-          npm install -g snyk
-          snyk test --severity-threshold=high
+
+      - name: Install Dependencies
+        run: npm ci
+        working-directory: ${{ matrix.project }}
+
+      - name: Install Snyk CLI
+        run: npm install -g snyk
+
+      - name: Scan Dependencies
+        run: snyk test --severity-threshold=high
+        working-directory: ${{ matrix.project }}
