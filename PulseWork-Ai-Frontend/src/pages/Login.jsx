@@ -19,8 +19,6 @@ const schema = z.object({
 function Login() {
   const navigate = useNavigate();
   const [apiError, setApiError] = useState("");
-  const [unverifiedEmail, setUnverifiedEmail] = useState("");
-  const [verificationMessage, setVerificationMessage] = useState("");
 
   // 2. Connect rules to the form
   const { register, handleSubmit, formState: { errors } } = useForm({ resolver: zodResolver(schema) });
@@ -28,7 +26,6 @@ function Login() {
   // 3. Runs only when all data is valid
   const onSubmit = async (data) => {
     setApiError("");
-    setUnverifiedEmail("");
     try {
       const session = await apiRequest("/auth/login", {
         method: "POST",
@@ -39,20 +36,6 @@ function Login() {
       navigate("/dashboard");
     } catch (error) {
       setApiError(error.message);
-      if (error.code === "email_not_verified") setUnverifiedEmail(data.email);
-    }
-  };
-
-  const resendVerification = async () => {
-    try {
-      const response = await apiRequest("/auth/verify-email/resend", {
-        method: "POST",
-        auth: false,
-        body: JSON.stringify({ email: unverifiedEmail }),
-      });
-      setVerificationMessage(response.message);
-    } catch (error) {
-      setVerificationMessage(error.message);
     }
   };
 
@@ -71,14 +54,6 @@ function Login() {
     >
       <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-1">
         {apiError && <p role="alert" className="mb-3 rounded-xl bg-red-500/10 p-3 text-sm text-red-300">{apiError}</p>}
-        {unverifiedEmail && (
-          <div className="mb-3">
-            <button type="button" onClick={resendVerification} className="text-sm font-semibold text-mist underline">
-              Resend verification email
-            </button>
-            {verificationMessage && <p role="status" className="mt-2 text-sm text-mist/70">{verificationMessage}</p>}
-          </div>
-        )}
         <FormField label="Email address" htmlFor="email" error={errors.email?.message}>
           <IconInput id="email" type="email" icon={Mail} placeholder="you@college.edu"
             error={!!errors.email} {...register("email")} />

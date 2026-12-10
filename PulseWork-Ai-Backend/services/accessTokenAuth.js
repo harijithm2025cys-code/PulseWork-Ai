@@ -44,9 +44,8 @@ export async function authenticateAccessToken(token, request) {
   }
   if (revoked) return null;
 
-  const user = await User.findById(payload.sub).select("role isActive emailVerified tokenVersion");
+  const user = await User.findById(payload.sub).select("role isActive tokenVersion");
   if (!user || user.isActive === false || !["user", "admin"].includes(user.role)) return null;
-  if (user.emailVerified === false) return null;
   if ((user.tokenVersion || 0) !== (payload.tokenVersion || 0)) return null;
   return {
     user: { id: String(user._id || user.id), role: user.role },

@@ -51,7 +51,7 @@ export async function rotateRefreshToken(rawToken) {
     }
 
     const user = await User.findById(current.userId).session(session);
-    if (!user || user.isActive === false || user.emailVerified === false) {
+    if (!user || user.isActive === false) {
       await RefreshToken.updateMany(
         { familyId: current.familyId, revokedAt: null },
         { $set: { revokedAt: now } },

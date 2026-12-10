@@ -837,22 +837,17 @@ test("register rejects passwords exceeding 72 UTF-8 bytes", async () => {
   assert.equal(body.errors.password, "Password must be 72 bytes or fewer");
 });
 
-test("register preserves its response shape and sends email verification", async () => {
+test("register preserves its response shape and verifies the account immediately", async () => {
   const originalCreate = User.create;
   const originalEmployeeFindOne = Employee.findOne;
   const originalEmployeeCreate = Employee.create;
-  const originalAuthTokenCreate = OneTimeAuthToken.create;
-  const originalFetch = globalThis.fetch;
-  const originalResendKey = process.env.RESEND_API_KEY;
-  const originalEmailFrom = process.env.EMAIL_FROM;
+  const originalRefreshCreate = RefreshToken.create;
   let createdEmployee;
-  process.env.RESEND_API_KEY = "test-resend-key";
-  process.env.EMAIL_FROM = "PulseWork <no-reply@example.com>";
-  let verificationRecord;
-  let sentEmail;
+  let sentVerificationEmail = false;
+  const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, options) => {
     if (String(input) === "https://api.resend.com/emails") {
-      sentEmail = { url: String(input), options };
+      sentVerificationEmail = true;
       return new Response(null, { status: 200 });
     }
     return originalFetch(input, options);
@@ -865,7 +860,7 @@ test("register preserves its response shape and sends email verification", async
       role: "user",
       name: data.name,
       email: data.email,
-      emailVerified: false,
+      emailVerified: data.emailVerified,
       toJSON() {
         return { id: this.id, role: this.role, name: this.name, email: this.email };
       },
@@ -878,10 +873,7 @@ test("register preserves its response shape and sends email verification", async
     createdEmployee = data;
     return input;
   };
-  OneTimeAuthToken.create = async (documents) => {
-    verificationRecord = documents[0];
-    return documents;
-  };
+  RefreshToken.create = async (docs) => docs;
 
   try {
     const response = await call("/api/auth/register", json({
@@ -897,10 +889,8 @@ test("register preserves its response shape and sends email verification", async
       audience: JWT_AUDIENCE,
     });
     assert.equal(payload.sub, "64b000000000000000000003");
-    expect(response.headers.getSetCookie()).toEqual([]);
-    assert.equal(verificationRecord.purpose, "email_verification");
-    assert.equal(sentEmail.url, "https://api.resend.com/emails");
-    assert.match(JSON.parse(sentEmail.options.body).text, /verify-email\?token=/);
+    assert.equal(sentVerificationEmail, false);
+    assert.equal(response.headers.getSetCookie().length, 2);
     assert.equal(createdEmployee.status, "inactive");
     assert.equal(createdEmployee.onboardingStatus, "pending");
     assert.equal(String(createdEmployee.userId), "64b000000000000000000003");
@@ -908,12 +898,8 @@ test("register preserves its response shape and sends email verification", async
     User.create = originalCreate;
     Employee.findOne = originalEmployeeFindOne;
     Employee.create = originalEmployeeCreate;
-    OneTimeAuthToken.create = originalAuthTokenCreate;
+    RefreshToken.create = originalRefreshCreate;
     globalThis.fetch = originalFetch;
-    if (originalResendKey === undefined) delete process.env.RESEND_API_KEY;
-    else process.env.RESEND_API_KEY = originalResendKey;
-    if (originalEmailFrom === undefined) delete process.env.EMAIL_FROM;
-    else process.env.EMAIL_FROM = originalEmailFrom;
   }
 });
 
@@ -982,15 +968,7 @@ test("registration links an existing employee with the same email", async () => 
   const originalUserCreate = User.create;
   const originalEmployeeFindOne = Employee.findOne;
   const originalEmployeeCreate = Employee.create;
-  const originalAuthTokenCreate = OneTimeAuthToken.create;
-  const originalFetch = globalThis.fetch;
-  const originalResendKey = process.env.RESEND_API_KEY;
-  const originalEmailFrom = process.env.EMAIL_FROM;
-  process.env.RESEND_API_KEY = "test-resend-key";
-  process.env.EMAIL_FROM = "PulseWork <no-reply@example.com>";
-  globalThis.fetch = async (input, options) => String(input) === "https://api.resend.com/emails"
-    ? new Response(null, { status: 200 })
-    : originalFetch(input, options);
+  const originalRefreshCreate = RefreshToken.create;
   const linkedUserId = "64b000000000000000000016";
   let savedEmployee;
   const employee = {
@@ -1012,7 +990,7 @@ test("registration links an existing employee with the same email", async () => 
   Employee.create = async () => {
     throw new Error("An existing matching employee should be linked, not duplicated");
   };
-  OneTimeAuthToken.create = async () => [{}];
+  RefreshToken.create = async (docs) => docs;
 
   try {
     const response = await call("/api/auth/register", json({
@@ -1027,12 +1005,7 @@ test("registration links an existing employee with the same email", async () => 
     User.create = originalUserCreate;
     Employee.findOne = originalEmployeeFindOne;
     Employee.create = originalEmployeeCreate;
-    OneTimeAuthToken.create = originalAuthTokenCreate;
-    globalThis.fetch = originalFetch;
-    if (originalResendKey === undefined) delete process.env.RESEND_API_KEY;
-    else process.env.RESEND_API_KEY = originalResendKey;
-    if (originalEmailFrom === undefined) delete process.env.EMAIL_FROM;
-    else process.env.EMAIL_FROM = originalEmailFrom;
+    RefreshToken.create = originalRefreshCreate;
   }
 });
 
@@ -1361,9 +1334,9 @@ test("refresh token rotation succeeds once and reuse revokes its family", async 
   }
 });
 
-test("unverified accounts and invalidated token versions cannot use access tokens", async () => {
+test("inactive accounts and invalidated token versions cannot use access tokens", async () => {
   const originalFindById = User.findById;
-  const unverifiedToken = signTestToken(
+  const inactiveToken = signTestToken(
     { sub: "64b000000000000000000001", role: "user", tokenVersion: 0 },
     { expiresIn: "1h" }
   );
@@ -1376,18 +1349,16 @@ test("unverified accounts and invalidated token versions cannot use access token
       select: async () => ({
         id: String(id),
         role: "user",
-        isActive: true,
-        emailVerified: false,
+        isActive: false,
         tokenVersion: 0,
       }),
     });
-    assert.equal((await call("/api/tasks", { headers: { Authorization: `Bearer ${unverifiedToken}` } })).status, 401);
+    assert.equal((await call("/api/tasks", { headers: { Authorization: `Bearer ${inactiveToken}` } })).status, 401);
     User.findById = (id) => ({
       select: async () => ({
         id: String(id),
         role: "user",
         isActive: true,
-        emailVerified: true,
         tokenVersion: 2,
       }),
     });

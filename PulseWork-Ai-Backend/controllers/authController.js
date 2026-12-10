@@ -51,9 +51,7 @@ const dummyHash = bcrypt.hashSync("not-a-real-password", BCRYPT_COST);
 // POST /api/auth/register
 export async function register(req, res) {
   const { name, email, password } = req.body;
-  const emailConfigured = isEmailDeliveryConfigured();
   let user;
-  let verificationToken;
   try {
     const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
     await withTransaction(async (session) => {
@@ -61,7 +59,7 @@ export async function register(req, res) {
         name,
         email,
         password: passwordHash,
-        emailVerified: !emailConfigured,
+        emailVerified: true,
       }], { session });
       const employee = await Employee.findOne({ email }).session(session);
       if (employee) {
@@ -82,14 +80,6 @@ export async function register(req, res) {
           userId: user._id,
         }], { session });
       }
-      if (emailConfigured) {
-        verificationToken = await createOneTimeAuthToken(
-          user._id,
-          "email_verification",
-          24 * 60 * 60 * 1000,
-          session
-        );
-      }
     });
   } catch (error) {
     if (error.status === 409 || error.code === 11000) {
@@ -100,24 +90,9 @@ export async function register(req, res) {
     }
     throw error;
   }
-  if (emailConfigured) {
-    try {
-      await sendEmail({
-        to: email,
-        subject: "Verify your PulseWork account",
-        text: `Verify your email address: ${buildAppUrl(`/verify-email?token=${verificationToken}`)}`,
-      });
-    } catch (error) {
-      error.code = "verification_email_delivery_failed";
-      error.message = "Your account was created, but the verification email could not be sent. Request a new link from sign in.";
-      throw error;
-    }
-    logger.info({ event: "user_registered", userId: String(user._id || user.id) }, "User registered");
-    return res.status(201).json({ user, token: createAccessToken(user) });
-  }
   const refresh = await createRefreshSession(user._id || user.id);
   setRefreshCookies(res, refresh.token);
-  logger.info({ event: "user_registered", userId: String(user._id || user.id), emailAutoVerified: true }, "User registered");
+  logger.info({ event: "user_registered", userId: String(user._id || user.id) }, "User registered");
   res.status(201).json({ user, token: createAccessToken(user, refresh.familyId) });
 }
 
@@ -129,10 +104,6 @@ export async function login(req, res) {
   if (!user || !ok || user.isActive === false) {
     logSecurityEvent("failed_login", req);
     return res.status(401).json({ message: "Invalid email or password" });
-  }
-
-  if (user.emailVerified === false) {
-    return res.status(403).json({ code: "email_not_verified", message: "Verify your email before signing in" });
   }
   const refresh = await createRefreshSession(user._id || user.id);
   setRefreshCookies(res, refresh.token);

@@ -34,8 +34,6 @@ const barColors = ["bg-red-500", "bg-amber-500", "bg-lime-400", "bg-mist"];
 function Register() {
   const navigate = useNavigate();
   const [apiError, setApiError] = useState("");
-  const [registeredEmail, setRegisteredEmail] = useState("");
-  const [resendMessage, setResendMessage] = useState("");
   const { register, handleSubmit, control, formState: { errors } } = useForm({ resolver: zodResolver(schema) });
   const score = strength(useWatch({ control, name: "password" }));
 
@@ -47,45 +45,12 @@ function Register() {
         auth: false,
         body: JSON.stringify({ name: data.name, email: data.email, password: data.password }),
       });
-      if (session?.user?.emailVerified === true && session?.token) {
-        saveSession(session);
-        navigate("/dashboard");
-        return;
-      }
-      setRegisteredEmail(data.email);
+      saveSession(session);
+      navigate("/dashboard");
     } catch (error) {
-      if (error.code === "verification_email_delivery_failed") setRegisteredEmail(data.email);
       setApiError(error.message);
     }
   };
-
-  const resendVerification = async () => {
-    try {
-      const response = await apiRequest("/auth/verify-email/resend", {
-        method: "POST",
-        auth: false,
-        body: JSON.stringify({ email: registeredEmail }),
-      });
-      setResendMessage(response.message);
-    } catch (error) {
-      setResendMessage(error.message);
-    }
-  };
-
-  if (registeredEmail) {
-    return (
-      <AuthLayout
-        title="Check your email"
-        subtitle={`We sent a verification link to ${registeredEmail}. Verify your address before signing in.`}
-        footer={<Link to="/login" className="font-semibold text-mist hover:underline">Go to sign in</Link>}
-      >
-        <button type="button" onClick={resendVerification} className={`${btn.base} ${btn.outline} w-full`}>
-          Resend verification email
-        </button>
-        {resendMessage && <p role="status" className="mt-4 text-sm text-mist/70">{resendMessage}</p>}
-      </AuthLayout>
-    );
-  }
 
   return (
     <AuthLayout
