@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 
-// Metadata for Cloudinary assets and legacy local uploads.
+// Metadata for uploaded documents, Cloudinary assets, and Pinecone vector chunks.
 const fileSchema = new mongoose.Schema(
   {
     originalName: { type: String, required: true },
@@ -11,9 +11,16 @@ const fileSchema = new mongoose.Schema(
     resourceType: { type: String },
     url: { type: String },
     uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+    tenantId: { type: String, required: true, index: true },
+    teamId: { type: mongoose.Schema.Types.ObjectId, ref: "Team", default: null, index: true },
+    chunkCount: { type: Number, default: 0 },
+    vectorDimension: { type: Number, default: 0 },
+    indexedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
+
+fileSchema.index({ tenantId: 1, createdAt: -1 });
 
 fileSchema.set("toJSON", {
   transform: (_doc, ret) => {

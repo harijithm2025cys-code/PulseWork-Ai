@@ -4,6 +4,8 @@ import { Readable } from "node:stream";
 import File from "../model/File.js";
 import { uploadDir } from "../middleware/uploadMiddleware.js";
 import { deleteCloudinaryAsset, fetchCloudinaryAsset, uploadToCloudinary } from "../services/cloudinaryStorage.js";
+import { deleteDocumentVectors } from "../services/pineconeService.js";
+import { personalTenantId } from "../services/tenantAccess.js";
 import { logger } from "../config/logger.js";
 
 // POST /api/uploads   (form-data, field name "file")
@@ -21,6 +23,7 @@ export async function uploadFile(req, res) {
       resourceType: uploaded.resource_type,
       url: uploaded.secure_url,
       uploadedBy: req.user.id,
+      tenantId: personalTenantId(req.user.id),
     });
     logger.info({ event: "file_uploaded", fileId: String(file._id), mimetype: file.mimetype, size: file.size, userId: req.user.id }, "File uploaded");
     res.status(201).json({ file });
@@ -73,6 +76,10 @@ export async function deleteFile(req, res) {
     });
   }
   await file.deleteOne();
+  if (file.chunkCount > 0) {
+    await deleteDocumentVectors({ attachmentId: file._id, chunkCount: file.chunkCount })
+      .catch((cleanupError) => logger.error({ err: cleanupError, fileId: String(file._id) }, "Could not remove Pinecone vectors for deleted file"));
+  }
   logger.info({ event: "file_deleted", fileId: String(file._id), userId: req.user.id }, "File deleted");
   res.json({ message: "File deleted" });
 }

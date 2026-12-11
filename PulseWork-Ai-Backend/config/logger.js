@@ -27,6 +27,7 @@ export const SENSITIVE_KEYS = new Set([
   "mongodb_password",
   "resend_api_key",
   "openai_api_key",
+  "pinecone_api_key",
 ]);
 
 function redactValue(value, seen = new WeakSet()) {

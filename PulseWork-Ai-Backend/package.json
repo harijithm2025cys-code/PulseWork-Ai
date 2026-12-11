@@ -13,9 +13,11 @@
     "db:migrate-task-due-dates": "node scripts/migrateTaskDueDates.js",
     "db:migrate-task-assignments": "node scripts/migrateTaskAssignments.js",
     "user:set-role": "node scripts/setUserRole.js",
-    "logs:tail": "node scripts/tailLogs.js"
+    "logs:tail": "node scripts/tailLogs.js",
+    "pinecone:create-index": "node createPineconeIndex.js"
   },
   "dependencies": {
+    "@pinecone-database/pinecone": "^9.2.0",
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.9.0",
     "cors": "^2.8.6",

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ListChecks, CheckCircle2, Clock, AlertTriangle, Trash2, Plus, CalendarDays, Pencil } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
+import DocumentQA from "@/components/DocumentQA";
 import FileUploads from "@/components/FileUploads";
 import NotificationCenter from "@/components/NotificationCenter";
 import StatCard from "@/components/StatCard";
@@ -312,6 +313,7 @@ function Dashboard() {
           </section>
         </div>
       </div>
+      <DocumentQA teams={teams} />
       <FileUploads />
     </DashboardLayout>
   );

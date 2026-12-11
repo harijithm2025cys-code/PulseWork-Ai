@@ -189,6 +189,14 @@ export const suggestAssigneeSchema = z.object({
   title: z.string().trim().max(120).optional(),
 });
 
+export const documentQaSchema = z.object({
+  question: z.string({ error: "Enter a question" }).trim()
+    .min(3, { error: "Question must be at least 3 characters" })
+    .max(1000, { error: "Question must be 1000 characters or fewer" }),
+  attachmentId: objectId.optional(),
+  teamId: objectId.optional(),
+});
+
 export const employeeSchema = z.object({
   name: z.string({ error: "Enter a name" }).trim().min(2, { error: "Enter a name" }).max(80),
   email,
